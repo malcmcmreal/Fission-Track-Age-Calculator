@@ -67,7 +67,7 @@ The web app (in [`docs/`](docs/)) is a browser version of the Simple GUI noteboo
 
    The same data as a CSV runs in R with `read.data(f, method = "fissiontracks", format = 2, ierr = 2)`.
 
-eU is always U + 0.238·Th + 0.0012·Sm (ppm), 1σ in quadrature; the equation is shown under the grain table, in the column header tooltip and in the eU tile.
+eU is always U + 0.238·Th + 0.0012·Sm (ppm), 1σ in quadrature; the equation is listed with the others under “Method & equations”.
 
 Settings are remembered in the browser.
 

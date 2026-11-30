@@ -388,7 +388,7 @@ function showResults() {
   ];
   if (S.l_n) tiles.push(['', 'MTL', `${f(S.mtl, 2)} ± ${f(S.mtl_se, 2)} µm`, `SD ${f(S.mtl_sd, 2)} µm · n = ${S.l_n}${S.l_excluded ? ` (${S.l_excluded} left out)` : ''}`]);
   if (S.lc_n) tiles.push(['', 'MTL, c-axis projected', `${f(S.lc_mean, 2)} ± ${f(S.lc_se, 2)} µm`, `SD ${f(S.lc_sd, 2)} µm · n = ${S.lc_n} · ${esc(S.cproj)}`]);
-  tiles.push(['', 'Mean Dpar / eU', `${f(S.dpar_mean, 2)} µm`, `[eU] ${f(S.eU_mean, 1)} ± ${f(S.eU_sd, 1)} ppm · eU = U + 0.238Th + 0.0012Sm`]);
+  tiles.push(['', 'Mean Dpar / eU', `${f(S.dpar_mean, 2)} µm`, `[eU] ${f(S.eU_mean, 1)} ± ${f(S.eU_sd, 1)} ppm`]);
   $('tiles').innerHTML = tiles.map(([cls, k, v, s]) => `<div class="tile ${cls}"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
   const notes = [];
   if (S.chi_pass === false) notes.push('P(χ²) < 5%: the grains are over-dispersed, so report the central age; the pooled age is not appropriate.');
@@ -411,7 +411,7 @@ function showTable() {
   const sci = (v) => (v === null || v === undefined ? '' : (+v).toExponential(3));
   const rcol = res.summary.r_mode && res.summary.r_mode !== 'fixed';
   $('gtable').innerHTML = `<thead><tr><th class="chk">In</th><th class="txt">Grain</th><th>Ns</th><th>Area (cm²)</th><th>ρs (cm⁻²)</th>
-    <th>[U] ± 1σ</th><th title="[eU] = [U] + 0.238·[Th] + 0.0012·[Sm]">[eU]ᵃ</th><th>Age ± 1σ (Ma)</th><th>Dpar</th>${rcol ? '<th>R (µm)</th>' : ''}<th>Cl</th><th>rmr0</th><th>rmr0ᴰ</th><th>eCl</th><th class="txt">Status</th></tr></thead><tbody>` +
+    <th>[U] ± 1σ</th><th title="[eU] = [U] + 0.238·[Th] + 0.0012·[Sm]">[eU]</th><th>Age ± 1σ (Ma)</th><th>Dpar</th>${rcol ? '<th>R (µm)</th>' : ''}<th>Cl</th><th>rmr0</th><th>rmr0ᴰ</th><th>eCl</th><th class="txt">Status</th></tr></thead><tbody>` +
     rows.map((g) => {
       const auto = g.reason && !g.reason.startsWith('User');
       return `<tr class="${g.incl ? '' : 'rm'}${g.bad || g.note ? ' flag' : ''}" data-g="${esc(g.id)}" title="${esc(g.note)}">

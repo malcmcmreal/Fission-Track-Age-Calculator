@@ -6,8 +6,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FT Age Calculator – LA-ICP-MS fission-track ages in the browser</title>
   <meta name="description" content="Calculate LA-ICP-MS fission-track single-grain, pooled and central ages, with radial plots, age distributions and track lengths, using Python and matplotlib in your browser. Your data never leaves your computer.">
-  <link rel="stylesheet" href="style.css?v=15">
-  <link rel="stylesheet" href="ftac.css?v=15">
+  <link rel="stylesheet" href="style.css?v=16">
+  <link rel="stylesheet" href="ftac.css?v=16">
   <script src="https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.js"></script>
 </head>
 <body>
@@ -486,7 +486,6 @@
           <label class="check"><input type="checkbox" id="showRemoved" checked> Show removed</label>
         </div>
         <div class="scroll tall"><table id="gtable"></table></div>
-        <p class="hint">[eU] = [U] + 0.238·[Th] + 0.0012·[Sm] (ppm); 1σ combined in quadrature. Blank Th or Sm count as 0.</p>
       </div>
 
       <details class="datapanel method">
@@ -495,10 +494,11 @@
           <p><b>Single-grain ages</b> (ξ method, Hasebe et al. 2004): t = (1/λ<sub>d</sub>) ln[1 + λ<sub>d</sub> ξ ρ<sub>s</sub>/C<sub>U</sub>], with ξ = M<sub>238</sub> / (λ<sub>f</sub> N<sub>0</sub> d R q × 10⁻⁶) and ρ<sub>s</sub> = N<sub>s</sub>/A. 1σ: t √(1/N<sub>s</sub> + (σ<sub>U</sub>/C<sub>U</sub>)²).</p>
           <p><b>Zero-track grains</b> (Vermeesch 2017, as in IsoplotR): N<sub>i</sub> = (C<sub>U</sub>/σ<sub>U</sub>)², ρ<sub>i</sub> = C<sub>U</sub>/(A σ<sub>U</sub>²), t = (1/λ<sub>d</sub>) ln[1 + λ<sub>d</sub> ξ ρ<sub>i</sub> (N<sub>s</sub>+½)/(N<sub>i</sub>+½)], 1σ = t √(1/(N<sub>s</sub>+½) + 1/(N<sub>i</sub>+½)).</p>
           <p><b>Pooled age</b>: ΣN<sub>s</sub>/Σ(C<sub>U</sub>A) in the age equation. 1σ (recommended): t √(1/ΣN<sub>s</sub> + Σ(Aσ<sub>U</sub>)²/(ΣC<sub>U</sub>A)²); only meaningful when P(χ²) &gt; 5%.</p>
+          <p><b>eU</b>: [eU] = [U] + 0.238·[Th] + 0.0012·[Sm] (ppm); 1σ combined in quadrature. Blank Th or Sm count as 0.</p>
           <p><b>χ²</b> on z = ln t, s = σ<sub>t</sub>/t: Σ(z/s)² − (Σz/s²)²/Σ(1/s²), P from χ² with n−1 d.o.f.</p>
           <p><b>Central age and dispersion</b> (Galbraith 2005, eq. 6.9; the same equation as IsoplotR): w = 1/(σ²+s²), μ = Σwz/Σw, and σ such that Σw²(z−μ)² = Σw (σ = 0 if no positive solution). Central age = e<sup>μ</sup> ± e<sup>μ</sup>/√Σw; dispersion = 100σ %.</p>
           <p><b>Radial plot</b> (Galbraith 1990): x = t/σ<sub>t</sub>, y = (ln t − ln t<sub>c</sub>)/(σ<sub>t</sub>/t); the shaded band is ±2 around the central age.</p>
-          <p><b>rmr0 from Dpar</b> (5.5 M HNO₃; 5 M converted with Dpar<sub>5.5</sub> = 0.9231 Dpar<sub>5.0</sub> + 0.2515): Ketcham et al. 2007, rmr0 = 0.84[(4.58 − Dpar)/2.98]<sup>0.21</sup>; Carlson/Ketcham 1999, rmr0 = 1 − exp[0.647(Dpar − 1.75) − 1.834]. Both reach 0.84 at the low-Dpar end (1.60 and 1.75 µm) and are capped there by default. <b>eCl</b> from rmr0: 1 − [(rmr0/0.857015)<sup>1/0.23</sup> + 0.13] (2007) or [ln(1−rmr0)+1.834]/2.107 (1999).</p>
+          <p><b>rmr0 from Dpar</b> (5.5 M HNO₃; 5 M converted with Dpar<sub>5.5</sub> = 0.9231 Dpar<sub>5.0</sub> + 0.2515): Ketcham et al. 2007, rmr0 = 0.84[(4.58 − Dpar)/2.98]<sup>0.21</sup>; Carlson/Ketcham 1999, rmr0 = 1 − exp[0.647(Dpar − 1.75) − 1.834]. Both reach 0.84 at the low-Dpar end (1.60 and 1.75 µm); capping at 0.84 is optional (off by default). <b>eCl</b> from rmr0: 1 − [(rmr0/0.857015)<sup>1/0.23</sup> + 0.13] (2007) or [ln(1−rmr0)+1.834]/2.107 (1999).</p>
           <p>Full notes and a list of changes from the original notebook: <a href="https://github.com/malcmcmreal/Fission-Track-Age-Calculator#method-review">README</a>.</p>
         </div>
       </details>
@@ -509,6 +509,6 @@
     <a href="https://github.com/malcmcmreal/Fission-Track-Age-Calculator">source on GitHub</a> ·
     runs on <a href="https://pyodide.org">Pyodide</a>, styled after <a href="https://malcmcmreal.github.io/sciplot/">SciPlot</a>
   </footer>
-  <script src="app.js?v=15"></script>
+  <script src="app.js?v=16"></script>
 </body>
 </html>
