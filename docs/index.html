@@ -6,8 +6,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FT Age Calculator – LA-ICP-MS fission-track ages in the browser</title>
   <meta name="description" content="Calculate LA-ICP-MS fission-track single-grain, pooled and central ages, with radial plots, age distributions and track lengths, using Python and matplotlib in your browser. Your data never leaves your computer.">
-  <link rel="stylesheet" href="style.css?v=9">
-  <link rel="stylesheet" href="ftac.css?v=9">
+  <link rel="stylesheet" href="style.css?v=10">
+  <link rel="stylesheet" href="ftac.css?v=10">
   <script src="https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.js"></script>
 </head>
 <body>
@@ -238,13 +238,26 @@
 
           <details class="sec" open data-for="kde">
             <summary>Distribution</summary>
-            <label class="check"><input type="checkbox" id="kde_log" data-plot checked> Log age axis (KDE in log space)</label>
-            <label class="check"><input type="checkbox" id="kde" data-plot checked> KDE</label>
-            <div class="row"><label for="kde_bw" title="0 = Silverman's rule. In log units when the axis is log, else Ma">Bandwidth</label><input type="number" id="kde_bw" data-plot value="0" min="0" step="0.01"></div>
-            <label class="check"><input type="checkbox" id="pdp" data-plot> PDP (sum of grain Gaussians)</label>
-            <label class="check"><input type="checkbox" id="hist_k" data-plot checked> Histogram</label>
+            <div class="row"><label for="dlayout">Layout</label>
+              <select id="dlayout" data-plot><option value="single">This sample: KDE + cumulative</option><option value="stack">All samples: stacked KDEs</option></select></div>
+            <div class="checks4">
+              <label class="check"><input type="checkbox" id="kde_log" data-plot checked> Log age axis</label>
+              <label class="check"><input type="checkbox" id="kde_adapt" data-plot checked> Adaptive KDE</label>
+              <label class="check"><input type="checkbox" id="kde" data-plot checked> KDE</label>
+              <label class="check" data-for="kde"><input type="checkbox" id="hist_k" data-plot checked> Histogram</label>
+              <label class="check"><input type="checkbox" id="modes" data-plot checked> Label peaks</label>
+              <label class="check"><input type="checkbox" id="pdp" data-plot> PDP</label>
+              <label class="check"><input type="checkbox" id="cad" data-plot checked> Cumulative (CAD)</label>
+              <label class="check"><input type="checkbox" id="rug" data-plot checked> Grain rug</label>
+            </div>
+            <div class="row"><label for="dcvar">Colour rug by</label><select id="dcvar" data-plot class="varsel" data-none="1"></select></div>
+            <div class="row"><label for="dmix" title="Same fits as on the radial plot, drawn as components">Peak fitting</label>
+              <select id="dmix" data-plot><option value="0">none</option><option value="2">2 components</option><option value="3">3 components</option><option value="4">4 components</option><option value="min">minimum age model</option><option value="auto">auto (BIC) – use with caution</option></select></div>
+            <div class="row"><label for="kde_bw" title="0 = Botev (2010) diffusion estimator, as IsoplotR. Log units on a log axis, else Ma">Bandwidth</label><input type="number" id="kde_bw" data-plot value="0" min="0" step="0.01"></div>
+            <div class="row"><label for="nmodes">Peaks labelled</label><input type="number" id="nmodes" data-plot value="4" min="1" max="10"></div>
             <div class="row"><label for="bins">Bins (0 = auto)</label><input type="number" id="bins" data-plot value="0" min="0" step="1"></div>
-            <label class="check"><input type="checkbox" id="rug" data-plot checked> Single-grain ages ± 1σ below</label>
+            <label class="check"><input type="checkbox" id="stack_sort" data-plot checked> Stack: sort samples by central age</label>
+            <p class="hint">KDE as in IsoplotR/detrital studies: Botev (2010) bandwidth with Abramson (1982) adaptive kernels; stacked KDEs share the median bandwidth. Each sheet in the stack uses the grains you selected for it.</p>
           </details>
 
           <details class="sec" open data-for="lengths">
@@ -397,6 +410,7 @@
           <label class="check"><input type="checkbox" id="showRemoved" checked> Show removed</label>
         </div>
         <div class="scroll tall"><table id="gtable"></table></div>
+        <p class="hint">[eU] = [U] + 0.238·[Th] + 0.0012·[Sm] (ppm); 1σ combined in quadrature. Blank Th or Sm count as 0.</p>
       </div>
 
       <details class="datapanel method">
@@ -419,6 +433,6 @@
     <a href="https://github.com/malcmcmreal/Fission-Track-Age-Calculator">source on GitHub</a> ·
     runs on <a href="https://pyodide.org">Pyodide</a>, styled after <a href="https://malcmcmreal.github.io/sciplot/">SciPlot</a>
   </footer>
-  <script src="app.js?v=9"></script>
+  <script src="app.js?v=10"></script>
 </body>
 </html>

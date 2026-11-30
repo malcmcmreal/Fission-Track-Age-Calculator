@@ -13,7 +13,7 @@ The web app (in [`docs/`](docs/)) is a browser version of the Simple GUI noteboo
 4. **Plot:** five figures, all matplotlib:
    - **Summary:** the four-panel figure from the notebook. Ages are coloured by eU, eCl or Dpar, or any other variable.
    - **Radial:** a Galbraith radial plot with log, square-root or linear transformation and optional 2–4-component (or BIC “auto”) mixture models, ported from IsoplotR's `normal_mixtures()` (Galbraith & Green 1990). Hover a grain to project its age onto the arc.
-   - **Distribution:** a histogram, a KDE and a PDP of the ages.
+   - **Distribution:** detrital-geochronology style. *This sample*: adaptive KDE (Botev 2010 bandwidth, Abramson 1982 adaptive kernels, as IsoplotR; checked against a port of Botev's code) with labelled peaks, optional histogram/PDP, mixture components or the minimum age, a rug coloured by any grain variable (e.g. eU, Dpar), and a cumulative age distribution with ±1σ bars. *All samples*: stacked KDEs with a common (median) bandwidth, labelled with n and central age.
    - **X–Y:** any two grain variables, e.g. age against eU.
    - **Lengths:** the track-length histogram (lab style: stepped bars, dashed mean, count and relative frequency, orange KDE, bins optionally coloured by Dpar, angle, rmr0 or z-depth), length against angle to the c-axis, and a second row with **c-axis projected lengths** (Ketcham et al. 2007a). Click a track in an angle panel to remove it or add it back.
 
@@ -34,6 +34,8 @@ The web app (in [`docs/`](docs/)) is a browser version of the Simple GUI noteboo
    - grains you excluded stay in the table but are marked `x` in `(omit)`; grain IDs go in `(comment)`.
 
    The same data as a CSV runs in R with `read.data(f, method = "fissiontracks", format = 2, ierr = 2)`.
+
+eU is always U + 0.238·Th + 0.0012·Sm (ppm), 1σ in quadrature; the equation is shown under the grain table, in the eU tile and as a footnote on any figure that uses eU.
 
 Settings are remembered in the browser.
 

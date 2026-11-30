@@ -366,6 +366,79 @@ def min_age_fit(t, st, trans="log"):
                 se_p=np.array([sp]), sigma=math.exp(best[2]), L=-val, membership=np.zeros(len(t), int), trans=trans)
 
 
+def _dct1d(dat):
+    n = len(dat)
+    w = np.r_[1, 2 * np.exp(-1j * np.arange(1, n) * np.pi / (2 * n))]
+    d = np.r_[dat[0:n - 1:2], dat[n - 1:0:-2]] if n % 2 == 0 else np.r_[dat[0::2], dat[-2:0:-2]]
+    return np.real(w * np.fft.fft(d))
+
+
+def botev_bw(x):
+    """Botev et al. (2010) diffusion bandwidth (port of IsoplotR botev())."""
+    x = np.asarray(x, float)
+    x = x[np.isfinite(x)]
+    if len(x) < 3 or np.ptp(x) == 0:
+        return max(np.std(x), 0.1) if len(x) else 0.1
+    n = 512
+    lo, hi = x.min(), x.max()
+    rng = hi - lo
+    MIN, MAX = lo - rng / 10, hi + rng / 10
+    R = MAX - MIN
+    mesh = MIN + np.arange(n + 1) * R / n
+    N = len(np.unique(x))
+    counts, _ = np.histogram(x, mesh)
+    init = counts / N
+    init = init / init.sum()
+    a = _dct1d(init)
+    II = np.arange(1, n) ** 2.0
+    a2 = (a[1:n] / 2) ** 2
+
+    def fixedpoint(tt):
+        l = 7
+        f = 2 * np.pi ** (2 * l) * np.sum(II ** l * a2 * np.exp(-II * np.pi ** 2 * tt))
+        for s_ in range(l - 1, 1, -1):
+            K0 = np.prod(np.arange(1, 2 * s_, 2)) / math.sqrt(2 * math.pi)
+            const = (1 + 0.5 ** (s_ + 0.5)) / 3
+            T = (2 * const * K0 / N / f) ** (2 / (3 + 2 * s_))
+            f = 2 * np.pi ** (2 * s_) * np.sum(II ** s_ * a2 * np.exp(-II * np.pi ** 2 * T))
+        return tt - (2 * N * math.sqrt(math.pi) * f) ** (-0.4)
+    lo_t, hi_t = 1e-12, 0.1
+    try:
+        flo, fhi = fixedpoint(lo_t), fixedpoint(hi_t)
+        if not (np.isfinite(flo) and np.isfinite(fhi)) or flo * fhi > 0:
+            raise ValueError
+        for _ in range(200):
+            m = 0.5 * (lo_t + hi_t)
+            fm = fixedpoint(m)
+            if flo * fm <= 0:
+                hi_t, fhi = m, fm
+            else:
+                lo_t, flo = m, fm
+        tstar = 0.5 * (lo_t + hi_t)
+    except Exception:
+        tstar = 0.28 * N ** (-0.4)
+    return math.sqrt(tstar) * R
+
+
+def kde_curve(z, grid, bw, adaptive=True):
+    """Gaussian KDE on grid; with Abramson (1982) adaptive bandwidths as in IsoplotR. Integrates to 1."""
+    z = np.asarray(z, float)
+    if adaptive and len(z) > 2:
+        pil = np.exp(-0.5 * ((z[:, None] - z[None, :]) / bw) ** 2).sum(1) / (bw * math.sqrt(2 * math.pi))
+        G = math.exp(np.mean(np.log(pil[pil > 0])))
+        h = bw * np.sqrt(G / pil)
+    else:
+        h = np.full(len(z), bw)
+    d = (np.exp(-0.5 * ((grid[:, None] - z[None, :]) / h[None, :]) ** 2) / (h[None, :] * math.sqrt(2 * math.pi))).sum(1)
+    return d / len(z)
+
+
+def kde_modes(grid, y, nmax=6, rel=0.05):
+    i = np.where((y[1:-1] > y[:-2]) & (y[1:-1] >= y[2:]))[0] + 1
+    i = i[y[i] >= rel * y.max()]
+    return i[np.argsort(-y[i])][:nmax]
+
+
 TRANSFORMS = {
     "log": (np.log, np.exp, lambda t, s: s / t, "log"),
     "sqrt": (np.sqrt, np.square, lambda t, s: s / (2 * np.sqrt(t)), "square root"),
@@ -791,7 +864,7 @@ def compute(cfg_json):
 
 # --------------------------------------------------------------------------- plotting
 VARS = {
-    "eU": ("eU", "eU_se", "[eU] (ppm)"), "U": ("u", "sU", "[U] (ppm)"),
+    "eU": ("eU", "eU_se", "[eU] (ppm)"),       # eU = U + 0.238·Th + 0.0012·Sm "U": ("u", "sU", "[U] (ppm)"),
     "Th": ("th", "sTh", "[Th] (ppm)"), "Dpar": ("dpar", "dpar_sd", "Dpar (µm)"),
     "eCl": ("eCl", None, "eCl (apfu)"), "Cl": ("cl", None, "Cl (wt%)"),
     "rmr0": ("rmr0", None, "rmr0"), "rmr0D": ("rmr0D", None, "rmr0 from Dpar"),
@@ -1116,66 +1189,209 @@ def _plot_radial(fig, R, p, pts):
         STATE["mix"] = None
 
 
-def _plot_kde(fig, R, p, pts):
-    g, S = R["g"], R["S"]
-    k = g[g["incl"]].sort_values("age")
-    ax = fig.add_subplot(111)
-    ages = k["age"].values
-    logx = p.get("kde_log", True)
-    lo, hi = ages.min(), ages.max()
-    if logx:
-        grid = np.exp(np.linspace(math.log(lo) - 0.6, math.log(hi) + 0.6, 600))
-    else:
-        span = hi - lo if hi > lo else hi
-        grid = np.linspace(max(lo - 0.3 * span, 0), hi + 0.3 * span, 600)
-    bins = int(p.get("bins") or 0) or max(int(math.sqrt(len(ages)) * 1.5), 5)
-    if p.get("hist", True):
-        hb = np.exp(np.linspace(math.log(grid[0]), math.log(grid[-1]), bins + 1)) if logx else np.linspace(grid[0], grid[-1], bins + 1)
-        ax.hist(ages, bins=hb, color="0.85", edgecolor="0.4", zorder=0, label="histogram")
-    ax2 = ax.twinx()
-    zg = np.log(grid) if logx else grid
-    zd = np.log(ages) if logx else ages
-    if p.get("kde", True):
-        bw = float(p.get("kde_bw") or 0)
-        if bw <= 0:
-            sd = np.std(zd, ddof=1) if len(zd) > 1 else 0.1
-            bw = 1.06 * max(sd, 1e-3) * len(zd) ** -0.2   # Silverman
-        dens = np.exp(-0.5 * ((zg[:, None] - zd[None, :]) / bw) ** 2).sum(1)
-        dens /= dens.max()
-        ax2.plot(grid, dens, color=p.get("kde_color", "#BE5103"), lw=2, label=f"KDE (bw={bw:.2g}{' log' if logx else ' Ma'})")
-    if p.get("pdp", False):
-        sz = (k["age_se"] / k["age"]).values if logx else k["age_se"].values
-        dens = (np.exp(-0.5 * ((zg[:, None] - zd[None, :]) / sz[None, :]) ** 2) / sz[None, :]).sum(1)
-        dens /= dens.max()
-        ax2.plot(grid, dens, color="#2b6cb0", lw=1.5, ls="--", label="PDP")
-    rug = 0.16 if p.get("rug", True) else 0.0
-    ax2.set_ylim(-rug, 1.08)
-    ax2.set_yticks([])
-    top = ax.get_ylim()[1] if p.get("hist", True) else 1
-    ax.set_ylim(-rug * top / 1.08 * 1.08, top * 1.08)
-    ax.yaxis.set_major_locator(matplotlib.ticker.MaxNLocator(integer=True, min_n_ticks=3))
-    ax.set_yticks([t for t in ax.get_yticks() if t >= 0])
-    if rug:
-        ax2.axhline(0, color="0.6", lw=0.6)
-        for i, r in enumerate(k.itertuples()):
-            yy = -rug * (0.15 + 0.7 * (i % 5) / 4)
-            ax2.plot([max(r.age - r.age_se, grid[0]), r.age + r.age_se], [yy, yy], color="0.45", lw=0.8)
-            ax2.plot(r.age, yy, "|", color="k", ms=5)
-            pts.append(dict(ax=ax2, x=r.age, y=yy, gid=r.id, tag="k"))
-    _bands(ax, S, p, horiz=False)
+def _dist_axis(ax, logx, lo, hi):
     if logx:
         ax.set_xscale("log")
         ax.xaxis.set_major_locator(matplotlib.ticker.LogLocator(subs=(1, 2, 5)))
         ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:g}"))
         ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
-    ax.set_xlim(grid[0], grid[-1])
-    ax.set_xlabel("Age (Ma)")
-    ax.set_ylabel("Count")
+    ax.set_xlim(lo, hi)
+
+
+def _plot_kde(fig, R, p, pts):
+    """Age distribution in the style of detrital geochronology: adaptive KDE (Botev bandwidth, Abramson kernels,
+    as IsoplotR), optional histogram/PDP, labelled modes, mixture components, coloured rug and a cumulative age
+    distribution (CAD) panel; or stacked KDEs of every sample in the workbook."""
+    if p.get("dlayout", "single") == "stack":
+        return _plot_stack(fig, R, p)
+    g, S = R["g"], R["S"]
+    k = g[g["incl"]].sort_values("age").reset_index(drop=True)
+    ages, se = k["age"].values, k["age_se"].values
+    logx = p.get("kde_log", True)
+    f = np.log if logx else (lambda v: v)
+    z = f(ages)
+    bw = float(p.get("kde_bw") or 0) or botev_bw(z)
+    span = z.max() - z.min()
+    zlo, zhi = z.min() - max(2 * bw, 0.05 * span), z.max() + max(2 * bw, 0.05 * span)
+    if not logx:
+        zlo = max(zlo, 0)
+    grid = np.linspace(zlo, zhi, 600)
+    xs = np.exp(grid) if logx else grid
+    cad = p.get("cad", True)
+    spec = gs.GridSpec(2 if cad else 1, 1, figure=fig, height_ratios=(2.2, 1) if cad else (1,))
+    ax = fig.add_subplot(spec[0])
+    dens = kde_curve(z, grid, bw, adaptive=p.get("kde_adapt", True))
+    kcol = p.get("kde_color", "#be5103")
+    ymax = dens.max()
+    if p.get("hist", True):
+        nb = int(p.get("bins") or 0) or max(int(math.sqrt(len(z)) * 1.5), 5)
+        edges = np.linspace(zlo, zhi, nb + 1)
+        cnt, _ = np.histogram(z, bins=edges)
+        hd = cnt / (len(z) * np.diff(edges))
+        ax.bar(np.exp(edges[:-1]) if logx else edges[:-1], hd, width=np.diff(np.exp(edges)) if logx else np.diff(edges),
+               align="edge", color="0.85", edgecolor="0.55", lw=0.6, zorder=0, label="histogram")
+        ymax = max(ymax, hd.max())
+    if p.get("pdp", False):
+        sz = se / ages if logx else se
+        pdp = (np.exp(-0.5 * ((grid[:, None] - z[None, :]) / sz[None, :]) ** 2) / (sz[None, :] * math.sqrt(2 * math.pi))).sum(1) / len(z)
+        ax.plot(xs, pdp, color="#2b6cb0", lw=1.4, ls="--", label="PDP", zorder=3)
+        ymax = max(ymax, pdp.max())
+    if p.get("kde", True):
+        ax.fill_between(xs, dens, color=kcol, alpha=0.25, lw=0, zorder=1)
+        ax.plot(xs, dens, color=kcol, lw=2.2, zorder=4,
+                label=f"KDE ({'adaptive, ' if p.get('kde_adapt', True) else ''}bw = {bw:.3g}{' log' if logx else ' Ma'})")
+        if p.get("modes", True):
+            for i in kde_modes(grid, dens, int(p.get("nmodes") or 4)):
+                ax.annotate(f"{xs[i]:.{max(0, p.get('decimals', 1) - 1)}f}", (xs[i], dens[i]), xytext=(0, 4),
+                            textcoords="offset points", ha="center", va="bottom", fontsize=p.get("font", 10) - 1,
+                            color=kcol, weight="bold", zorder=6)
+    fit = None
+    dmix = p.get("dmix", "0")
+    if dmix not in ("0", 0, None, "") and len(ages) >= 4:
+        tr = "log" if logx else "linear"
+        try:
+            fit = min_age_fit(ages, se, tr) if dmix == "min" else mixture_fit(ages, se, "auto" if dmix == "auto" else int(dmix), tr)
+        except Exception:
+            fit = None
+    if fit is not None and not fit.get("min"):
+        zp = f(fit["ages"])
+        sp = (fit["age_se"] / fit["ages"]) if logx else fit["age_se"]
+        # each component drawn as a Gaussian of width = the typical single-grain error in that component
+        sz = se / ages if logx else se
+        for j, (zz, pr) in enumerate(zip(zp, fit["props"])):
+            mem = np.array(fit["membership"]) == j
+            w = float(np.sqrt(np.mean(sz[mem] ** 2))) if mem.any() else float(np.median(sz))
+            comp = pr * np.exp(-0.5 * ((grid - zz) / w) ** 2) / (w * math.sqrt(2 * math.pi))
+            ymax = max(ymax, comp.max())
+            ax.plot(xs, comp, color=PEAK_COLORS[j % 4], lw=1.4, zorder=5,
+                    label=f"Peak {j + 1}: {fit['ages'][j]:.{p.get('decimals', 1)}f} ± {fit['age_se'][j]:.{p.get('decimals', 1)}f} Ma ({100 * pr:.0f}%)")
+            ax.axvline(fit["ages"][j], color=PEAK_COLORS[j % 4], lw=0.8, ls=":", zorder=2)
+    elif fit is not None:
+        ax.axvline(fit["ages"][0], color=PEAK_COLORS[0], lw=1.6, zorder=5,
+                   label=f"Minimum age: {fit['ages'][0]:.{p.get('decimals', 1)}f} ± {fit['age_se'][0]:.{p.get('decimals', 1)}f} Ma")
+    _bands(ax, S, p, horiz=False)
+    # rug coloured by a grain variable
+    rv = p.get("dcvar", "eU")
+    col = VARS.get(rv, (None,))[0]
+    ry = -0.06 * ymax
+    if p.get("rug", True):
+        if col and k[col].notna().any():
+            cmap = plt.get_cmap(p.get("cmap", "coolwarm")).copy()
+            cmap.set_bad("yellow")
+            sc = ax.scatter(ages, np.full(len(ages), ry), c=k[col].astype(float), cmap=cmap, marker="|", s=260, lw=2.2,
+                            norm=_norm_for(k[col], p.get("midnorm", True)), plotnonfinite=True, zorder=6, clip_on=False)
+            _cbar(fig.colorbar(sc, ax=ax, pad=0.01, fraction=0.035), k[col], p.get("midnorm", True)).set_label(VARS[rv][2])
+        else:
+            ax.scatter(ages, np.full(len(ages), ry), marker="|", color="k", s=200, lw=1.5, zorder=6, clip_on=False)
+        for r in k.itertuples():
+            pts.append(dict(ax=ax, x=r.age, y=ry, gid=r.id, tag="k"))
+    ax.set_ylim(-0.12 * ymax, ymax * 1.18)
+    ax.axhline(0, color="0.5", lw=0.6)
+    ax.set_yticks([])
+    ax.set_ylabel("probability density")
+    _dist_axis(ax, logx, xs[0], xs[-1])
     if p.get("legend", True):
-        h1, l1 = ax.get_legend_handles_labels()
-        h2, l2 = ax2.get_legend_handles_labels()
-        ax.legend(h1 + h2, l1 + l2, loc="upper right", fontsize=p.get("font", 10) - 1)
-    ax.set_title(p.get("title") or f"{STATE['meta'].get('Sample') or STATE['sheet']} single-grain age distribution")
+        ax.legend(loc="upper right", fontsize=p.get("font", 10) - 1, framealpha=0.9)
+    d = p.get("decimals", 1)
+    ax.text(0.01, 0.97, f"n = {S['n']}\ncentral age {S['central']:.{d}f} ± {S['central_se']:.{d}f} Ma\ndisp. {S['disp']:.1f}%, p(χ²) = {S['p']:.1f}%",
+            transform=ax.transAxes, ha="left", va="top", fontsize=p.get("font", 10) - 1)
+    ax.set_title(p.get("title") or f"{STATE['meta'].get('Sample') or STATE['sheet']} age distribution", loc="left")
+    if cad:
+        ax2 = fig.add_subplot(spec[1], sharex=ax)
+        yy = np.arange(1, len(ages) + 1) / len(ages)
+        ax2.step(np.r_[xs[0], ages, xs[-1]], np.r_[0, yy, 1], where="post", color="k", lw=1.4)
+        kk = 2 if p.get("sig", "1") == "2" else 1
+        ax2.errorbar(ages, yy, xerr=kk * se, fmt="none", ecolor="0.6", lw=0.8, zorder=1)
+        if fit is not None and not fit.get("min"):
+            for j, ta in enumerate(fit["ages"]):
+                ax2.axvline(ta, color=PEAK_COLORS[j % 4], lw=0.8, ls=":")
+        ax2.axvline(S["central"], color=p.get("band_color", "cornflowerblue"), lw=1.2)
+        ax2.set_ylim(0, 1.02)
+        ax2.set_ylabel("cumulative\nproportion")
+        ax2.grid(axis="y", alpha=0.3)
+        ax2.set_xlabel("Age (Ma)")
+        plt.setp(ax.get_xticklabels(), visible=False)
+        for r, yv in zip(k.itertuples(), yy):
+            pts.append(dict(ax=ax2, x=r.age, y=yv, gid=r.id, tag="k"))
+    else:
+        ax.set_xlabel("Age (Ma)")
+
+
+def _plot_stack(fig, R, p):
+    rows = STATE.get("stack") or []
+    ax = fig.add_subplot(111)
+    if not rows:
+        ax.text(0.5, 0.5, "Stacked KDEs need a workbook with several samples", ha="center", va="center", transform=ax.transAxes)
+        ax.axis("off")
+        return
+    logx = p.get("kde_log", True)
+    f = np.log if logx else (lambda v: v)
+    if p.get("stack_sort", True):
+        rows = sorted(rows, key=lambda r: r["central"])
+    allz = np.concatenate([f(np.asarray(r["ages"])) for r in rows])
+    bws = [botev_bw(f(np.asarray(r["ages"]))) for r in rows if len(r["ages"]) > 2]
+    bw = float(p.get("kde_bw") or 0) or (float(np.median(bws)) if bws else 0.1)   # IsoplotR samebandwidth = median
+    span = allz.max() - allz.min()
+    zlo, zhi = allz.min() - max(2 * bw, 0.05 * span), allz.max() + max(2 * bw, 0.05 * span)
+    if not logx:
+        zlo = max(zlo, 0)
+    grid = np.linspace(zlo, zhi, 700)
+    xs = np.exp(grid) if logx else grid
+    cmap = plt.get_cmap(p.get("cmap", "coolwarm"))
+    d = p.get("decimals", 1)
+    n = len(rows)
+    for i, r in enumerate(rows):
+        z = f(np.asarray(r["ages"]))
+        dens = kde_curve(z, grid, bw, adaptive=p.get("kde_adapt", True))
+        dens = dens / dens.max() * 0.9
+        base = n - 1 - i
+        colr = cmap(i / max(n - 1, 1))
+        ax.fill_between(xs, base, base + dens, color=colr, alpha=0.55, lw=0, zorder=2 * i)
+        ax.plot(xs, base + dens, color="k", lw=0.9, zorder=2 * i + 1)
+        ax.plot(r["ages"], np.full(len(r["ages"]), base + 0.04), "|", color="k", ms=6, alpha=0.6, zorder=2 * i + 1)
+        ax.plot([r["central"]] * 2, [base, base + 0.95], color="k", lw=1.2, ls="--", zorder=2 * i + 1)
+        ax.text(xs[-1], base + 0.45, f"  {r['name']}\n  {r['central']:.{d}f} ± {r['central_se']:.{d}f} Ma (n={len(r['ages'])})",
+                va="center", ha="left", fontsize=p.get("font", 10) - 1, clip_on=False)
+    ax.set_yticks([])
+    ax.set_ylim(-0.1, n)
+    for sp in ("left", "right", "top"):
+        ax.spines[sp].set_visible(False)
+    _dist_axis(ax, logx, xs[0], xs[-1])
+    ax.set_xlabel("Age (Ma)")
+    ax.set_title(p.get("title") or f"Single-grain age distributions (adaptive KDE, common bw = {bw:.3g}{' log' if logx else ' Ma'}; dashed = central age)",
+                 loc="left", fontsize=p.get("font", 10))
+
+
+def prepare_stack(cfg_json, excl_json):
+    """Ages of every valid sheet (with its own exclusions) for the stacked KDE; current sheet restored."""
+    cur = STATE["sheet"]
+    cfg = json.loads(cfg_json)
+    excl = json.loads(excl_json)
+    rows = []
+    for s_ in STATE["sheets"]:
+        if not s_["ok"]:
+            continue
+        try:
+            select_sample(s_["name"])
+            cc = dict(cfg)
+            cc["excluded"] = excl.get(s_["name"], STATE["grains"].loc[STATE["grains"]["bad"], "id"].tolist())
+            compute(cc)
+            k = STATE["res"]["g"]
+            k = k[k["incl"]]
+            if len(k) >= 2:
+                S_ = STATE["res"]["S"]
+                rows.append(dict(name=str(STATE["meta"].get("Sample") or s_["name"]), ages=k["age"].tolist(),
+                                 central=S_["central"], central_se=S_["central_se"]))
+        except Exception:
+            pass
+    if cur:
+        select_sample(cur)
+        cc = dict(cfg)
+        cc["excluded"] = excl.get(cur, [])
+        cc["lexcluded"] = cfg.get("lexcluded", [])
+        compute(cc)
+    STATE["stack"] = rows
+    return _j(dict(n=len(rows)))
 
 
 def _plot_scatter(fig, R, p, pts):
@@ -1347,7 +1563,7 @@ def _plot_lengths(fig, R, p, pts):
 
 
 PLOTS = dict(summary=_plot_summary, radial=_plot_radial, kde=_plot_kde, scatter=_plot_scatter, lengths=_plot_lengths)
-DEFAULT_SIZE = dict(summary=(15, 13), radial=(8, 6.5), kde=(8, 5), scatter=(8, 6), lengths=(10, 8))
+DEFAULT_SIZE = dict(summary=(15, 13), radial=(8, 6.5), kde=(9, 6.5), scatter=(8, 6), lengths=(10, 8))
 
 
 def _figure(p):
@@ -1361,6 +1577,11 @@ def _figure(p):
     h = float(p.get("height") or h)
     if kind == "summary" and p.get("layout", "4") == "2" and not p.get("height"):
         h = h / 2
+    if kind == "kde":
+        if p.get("dlayout") == "stack" and not p.get("height"):
+            h = max(3.0, 0.9 * len(STATE.get("stack") or []) + 1.2)
+        elif not p.get("cad", True) and not p.get("height"):
+            h = 4.5
     if kind == "lengths":
         two_rows = p.get("lproj", True) and R["S"].get("lc_n", 0) > 0
         two_cols = p.get("lpanel", "both") == "both"
@@ -1371,6 +1592,17 @@ def _figure(p):
     fig = plt.figure(figsize=(w, h), layout="constrained")
     pts = []
     PLOTS[kind](fig, R, p, pts)
+    uses = {"summary": ("cvar1", "cvar2", "rvar1", "rvar2"), "radial": ("cvar1",), "scatter": ("cvar1", "xvar", "yvar"),
+            "kde": ("dcvar",)}.get(kind, ())
+    v1 = p.get("cvar1", "eU") if kind != "kde" else None
+    used = [p.get(kk, "eU" if kk in ("cvar1", "rvar1", "dcvar") else None) for kk in uses]
+    if kind == "radial" and p.get("mix", "0") not in ("0", 0, None, "") and p.get("mix_color", True):
+        used = []
+    if kind == "kde" and (p.get("dlayout") == "stack" or not p.get("rug", True)):
+        used = []
+    if "eU" in used:
+        fig.text(0.005, 0.002, "eU = U + 0.238·Th + 0.0012·Sm (ppm)", fontsize=max(p.get("font", 10) - 2, 6),
+                 color="0.35", ha="left", va="bottom")
     return fig, pts
 
 

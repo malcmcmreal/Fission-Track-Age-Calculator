@@ -1,7 +1,7 @@
 // FT Age Calculator front end. The maths and figures live in ftcalc.py (run by Pyodide);
 // this file handles the controls, file loading, the results/table and the clickable figure.
 
-const PY_VERSION = 9;              // bump with ?v= in index.html when ftcalc.py changes
+const PY_VERSION = 10;              // bump with ?v= in index.html when ftcalc.py changes
 const LS_KEY = 'ftac-settings-v1';
 const LS_META = 'ftac-meta-defaults';
 const $ = (id) => document.getElementById(id);
@@ -28,7 +28,7 @@ const CONST_DEF = { R: 7.17, q: 0.93, d: 3.21, M: 238.051, ld: '1.55125e-10', lf
 const KIND_HINT = {
   summary: 'The four-panel figure from the original notebook: single-grain ages coloured by a variable, with that variable alongside.',
   radial: 'Galbraith radial plot: precision (t/σ) against standardised estimate; read ages off the arc. The band is ±2 about the central age.',
-  kde: 'Histogram, kernel density estimate and (optionally) PDP of the single-grain ages, with each age ± 1σ underneath.',
+  kde: 'Age distribution as in detrital geochronology: adaptive KDE with labelled peaks, optional mixture components, a rug coloured by a grain variable and the cumulative age distribution; or every sample stacked.',
   scatter: 'Any two grain variables against each other, e.g. age against eU, Dpar or eCl.',
   lengths: 'Confined track lengths (MTL ± SD) and length against angle to the c-axis; second row: c-axis projected lengths (Ketcham et al. 2007).',
 };
@@ -149,7 +149,7 @@ function fillSelects() {
     s.innerHTML = opts.concat(VARS).map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('');
   });
   ['cmap', 'cmap2'].forEach((id) => { $(id).innerHTML = CMAPS.map((c) => `<option>${c}</option>`).join(''); });
-  $('cvar1').value = 'eU'; $('cvar2').value = 'auto'; $('rvar1').value = 'eU'; $('rvar2').value = 'auto';
+  $('cvar1').value = 'eU'; $('cvar2').value = 'auto'; $('dcvar').value = 'eU'; $('rvar1').value = 'eU'; $('rvar2').value = 'auto';
   $('xvar').value = 'eU'; $('yvar').value = 'age'; $('cmap').value = 'coolwarm'; $('cmap2').value = 'coolwarm'; $('lcmap').value = 'coolwarm';
 }
 
@@ -358,6 +358,7 @@ function compute() {
   $('err').textContent = '';
   try {
     res = call('compute', JSON.stringify(c));
+    stackDirty = true;
     if (c.xi_mode !== 'calibrated' && c.r_mode !== 'fixed' && res.summary.n) {
       $('xiOut').innerHTML = `${esc(res.summary.r_note)}<br>mean ξ = ${res.summary.xi.toExponential(4)} yr cm² ppm<br>IsoplotR ζ (mean) = ${res.summary.zeta_isoplotr.toExponential(4)}`;
       $('b-xi').textContent = `R ${res.summary.R_mean.toFixed(2)} µm`;
@@ -386,7 +387,7 @@ function showResults() {
   ];
   if (S.l_n) tiles.push(['', 'MTL', `${f(S.mtl, 2)} ± ${f(S.mtl_se, 2)} µm`, `SD ${f(S.mtl_sd, 2)} µm · n = ${S.l_n}${S.l_excluded ? ` (${S.l_excluded} left out)` : ''}`]);
   if (S.lc_n) tiles.push(['', 'MTL, c-axis projected', `${f(S.lc_mean, 2)} ± ${f(S.lc_se, 2)} µm`, `SD ${f(S.lc_sd, 2)} µm · n = ${S.lc_n} · ${esc(S.cproj)}`]);
-  tiles.push(['', 'Mean Dpar / eU', `${f(S.dpar_mean, 2)} µm`, `[eU] ${f(S.eU_mean, 1)} ± ${f(S.eU_sd, 1)} ppm`]);
+  tiles.push(['', 'Mean Dpar / eU', `${f(S.dpar_mean, 2)} µm`, `[eU] ${f(S.eU_mean, 1)} ± ${f(S.eU_sd, 1)} ppm · eU = U + 0.238Th + 0.0012Sm`]);
   $('tiles').innerHTML = tiles.map(([cls, k, v, s]) => `<div class="tile ${cls}"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
   const notes = [];
   if (S.chi_pass === false) notes.push('P(χ²) < 5%: the grains are over-dispersed, so report the central age; the pooled age is not appropriate.');
@@ -409,7 +410,7 @@ function showTable() {
   const sci = (v) => (v === null || v === undefined ? '' : (+v).toExponential(3));
   const rcol = res.summary.r_mode && res.summary.r_mode !== 'fixed';
   $('gtable').innerHTML = `<thead><tr><th class="chk">In</th><th class="txt">Grain</th><th>Ns</th><th>Area (cm²)</th><th>ρs (cm⁻²)</th>
-    <th>[U] ± 1σ</th><th>[eU]</th><th>Age ± 1σ (Ma)</th><th>Dpar</th>${rcol ? '<th>R (µm)</th>' : ''}<th>Cl</th><th>rmr0</th><th>rmr0ᴰ</th><th>eCl</th><th class="txt">Status</th></tr></thead><tbody>` +
+    <th>[U] ± 1σ</th><th title="[eU] = [U] + 0.238·[Th] + 0.0012·[Sm]">[eU]ᵃ</th><th>Age ± 1σ (Ma)</th><th>Dpar</th>${rcol ? '<th>R (µm)</th>' : ''}<th>Cl</th><th>rmr0</th><th>rmr0ᴰ</th><th>eCl</th><th class="txt">Status</th></tr></thead><tbody>` +
     rows.map((g) => {
       const auto = g.reason && !g.reason.startsWith('User');
       return `<tr class="${g.incl ? '' : 'rm'}${g.bad || g.note ? ' flag' : ''}" data-g="${esc(g.id)}" title="${esc(g.note)}">
@@ -426,10 +427,14 @@ $('showRemoved').addEventListener('change', () => res && showTable());
 
 // ------------------------------------------------------------------ figure
 function scheduleRender(delay = 200) { clearTimeout(renderTimer); renderTimer = setTimeout(renderFig, delay); }
+let stackDirty = true;
 function renderFig() {
   if (!F || !res || !res.summary.n) return;
   const p = getPlot();
-  const sizes = { summary: 15, radial: 8, kde: 8, scatter: 8, lengths: 10 };
+  if (kind === 'kde' && p.dlayout === 'stack' && stackDirty) {
+    try { F.prepare_stack(JSON.stringify({ ...getCfg() }), JSON.stringify(excl)); stackDirty = false; } catch (e) { showError(e); }
+  }
+  const sizes = { summary: 15, radial: 8, kde: 9, scatter: 8, lengths: 10 };
   const w = p.width || sizes[kind];
   const dpi = Math.max(55, Math.min(140, Math.round(1500 / w)));
   status('Rendering…');
