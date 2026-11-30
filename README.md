@@ -1,5 +1,79 @@
 # Fission-Track-Age-Calculator
-Calculates fission track ages (mainly for apatite)
+Calculates LA-ICP-MS fission track ages (mainly for apatite).
+
+**Web app:** https://malcmcmreal.github.io/Fission-Track-Age-Calculator/
+
+The web app (in [`docs/`](docs/)) is a browser version of the Simple GUI notebook. It runs the Python calculations and matplotlib figures in your browser through [Pyodide](https://pyodide.org), so there is no server and your data never leaves your computer. The maths is in one file, [`docs/ftcalc.py`](docs/ftcalc.py), which also runs in ordinary Python.
+
+## Using the web app
+
+1. **Data:** drop in a workbook that uses the template ([`docs/templates/Blank Sheet.xlsx`](docs/templates/Blank%20Sheet.xlsx), one sample per sheet), or try the example. Pick the sample (sheet). The metadata (sample, lab, standards, etchant…) is read from rows 2–3 and can be edited for the exports.
+2. **Grains:** include or exclude grains by clicking them, either here, in the grain table, or on the figure. Grains marked `Bad? = Yes` start excluded. Grains with no area, no U (lost or below LOD) or no U error are removed automatically, with the reason shown.
+3. **Ages:** the central-age and pooled-error methods, whether the U error column is 2SE or 1SE, an optional ξ systematic error, the constants and ξ (with quick values for apatite, zircon and monazite), the etchant and rmr0/eCl models. A box compares the result with the original sheet's methods.
+4. **Plot:** five figures, all matplotlib:
+   - **Summary:** the four-panel figure from the notebook. Ages are coloured by eU, eCl or Dpar, or any other variable.
+   - **Radial:** a Galbraith radial plot.
+   - **Distribution:** a histogram, a KDE and a PDP of the ages.
+   - **X–Y:** any two grain variables, e.g. age against eU.
+   - **Lengths:** the track-length histogram, and length against angle to the c-axis.
+
+   Hover over a point to see the grain. Click it to exclude or include it.
+5. **Style:** figure size, font size, title, ticks, marker size and colours.
+6. **Export:**
+   - Figures as PDF, SVG or PNG.
+   - The summary workbook, laid out like the notebook export, with sheets for removed grains, variables, settings, the single-grain body, raw lengths and a QTQt copy-paste sheet.
+   - CSVs of the single-grain ages, the lengths, and this sample's one-row pooled summary.
+   - A `pooled_age_summary.csv` for every sample in the workbook.
+
+Settings are remembered in the browser.
+
+To publish: in the repository's **Settings → Pages**, deploy from the `main` branch, folder `/docs`.
+
+## Method review
+
+The notebook (`age_calculation.py`, `plotting.py`, `Simple_GUI.ipynb`) was checked against Vermeesch (2017) and the IsoplotR source code (`fissiontracks.R`, `central.R`), which is the reference implementation of that paper.
+
+### What agrees with Vermeesch (2017) / IsoplotR
+
+- **Single-grain ages and errors.** The ξ form t = ln(1 + λ ξ ρs/U)/λ is the same as IsoplotR's LA-ICP-MS equation with ζ<sub>icp</sub> = 2ξ. Its 1σ is t·√(1/Ns + (σU/U)²).
+- **Zero-track grains.** The code (not the README) uses ρᵢ = U/(A σU²) and Nᵢ = (U/σU)² with the +½ correction, exactly as IsoplotR's `ICP_age()` does. A test grain gave the same age and error to 16 digits.
+- **χ².** It is computed on log ages, the same as IsoplotR's `central.default()`.
+- **Central age.** The original Newton–Raphson routine solves Galbraith (2005) eq. 6.9, Σw²(z−μ)² = Σw. IsoplotR solves the same equation for LA-ICP-MS data, so for normal data the two agree. On the example sheets they give 100.24 ± 10.64 Ma (45.5%), 41.60 ± 3.84 Ma and 58.78 ± 4.92 Ma.
+
+So the method is right for LA-ICP-MS data. The problems are in the implementation.
+
+### Errors found and what the web app does
+
+| # | Problem in the notebook | Effect | Web app |
+|---|---|---|---|
+| 1 | `CentralAge` Newton–Raphson: the step is computed in σ² but applied to σ, there are fixed iteration counts, and the `si/mu > 100` guard breaks when ln(age) < 0 | Returns **NaN for samples younger than ~1 Ma**. Dispersion and error are off by up to ~15% when dispersion is above ~100%. Some small, overdispersed samples get 0% dispersion when the true value is ~12% (52 of 400 synthetic datasets differed from IsoplotR) | Same equation solved by bisection on log σ, so it always converges and matches IsoplotR. The old routine stays available as “Original sheet” for comparison |
+| 2 | `CentralAge_simplified` does not nest the μ and σ loops, so it is not the same algorithm | EX2: 35.8 ± 42.3 Ma instead of 41.6 ± 3.8 Ma | Removed |
+| 3 | `CentralAge_KDE` returns the global `Central_age`/`Central_age_1sigma` from an earlier run, not its own values. Its age grid stops at the pooled age, and the bandwidth is fixed | The “KDE ± IQR” option reports stale numbers, and its peak can never be older than the pooled age | Removed as a “central age”. KDE and PDP are now a plot (Distribution) |
+| 4 | Pooled-age 1σ is a weighted scatter of the single-grain ages (`prelim_age` uses the mean age instead of the pooled age) | This is not a counting error. It mixes overdispersion into the pooled error (EX1: 12.0 Ma against 5.9 Ma) | Default is t·√(1/ΣNs + Σ(Aσᵤ)²/(ΣUA)²). The old method is an option |
+| 5 | For zero-track grains the reported ρs is set to ρᵢ | The table shows a ρs that is not a track density | ρs = Ns/A (0) |
+| 6 | The template's columns are `U_2std`/`Th_2std`/`Sm_2std` but the code reads `U_2SE` etc. | `KeyError` with the current Blank Sheet. If “2std” really is 2SD of the signal rather than 2SE, every single-grain error is overstated | Either name is accepted. A setting says whether the column is 2SE (halved) or 1SE |
+| 7 | “Equivalent to IsoplotR ζ” printed ξ·2·10⁶ | IsoplotR takes A in µm² and U in ppm, so ζ = 2·10⁸·ξ. The printed value is 100× too small (display only) | Correct value shown and written to the Variables sheet |
+| 8 | The length histogram edges `[0,1,2,4,5,…]` miss 3 µm. `lengths_summary[3]` and `[4]` both return the (2,4] bin. `Bad?` lengths are not excluded, and “Var” is actually the SE | The 2–3 and 3–4 µm counts are wrong (double counted) | 1 µm bins from 0–20 µm. Lengths marked bad can be left out. Labelled SE |
+| 9 | rmr0 from Dpar is not capped | Ketcham 2007 gives rmr0 > 0.84 for Dpar < 1.60 µm (5.5 M), and Carlson/Ketcham 1999 for Dpar < 1.75 µm | Capped at 0.84 (switchable) |
+| 10 | eU error adds the U, Th and Sm errors linearly | Overstates the eU error | Added in quadrature |
+| 11 | The `g` (geometry) widget is never used in ξ | None (misleading) | Removed |
+| 12 | `prelim_age` raises `NameError` if the Th or Sm column is empty | Crash | Missing Th or Sm are treated as 0 for eU |
+| 13 | README typos: σ[t₀] had the bracket squared, and ρᵢ was written as (C_U/A)·σ² | Docs only (the code was right) | Fixed below |
+
+### Other methods worth considering
+
+- **ζ calibration against an age standard.** Instead of an absolute ξ (R, q, λf and the U standard all carry bias), IsoplotR can fit ζ<sub>icp</sub> to Durango or Fish Canyon grains (`set.zeta`). Calibrating ξ against your Durango measurements would remove that systematic bias. Until then, the optional “ξ syst. error (%)” adds it to the pooled and central age errors.
+- **Several laser spots per grain.** IsoplotR averages the log-U of multiple spots and scales the variance by spot area over counted area (`get_UsU`). The template has one U per grain. If you start using several spots, this is worth adding.
+- **Low-track grains.** The log-age random-effects model treats ln t as Gaussian with s² = 1/Ns + (σU/U)², which is poor for grains with only a few tracks. Vermeesch (2017) applies the EDM-equivalent counts only to zero-track grains, and that is what IsoplotR and this app do. For very low-ρs samples, a useful check is to put every grain into EDM-equivalent counts and use Galbraith's binomial central age.
+- **Not included yet:** c-axis projected lengths (Ketcham et al. 2007), and minimum-age or mixture models on the radial plot.
+
+### References
+Galbraith (1990) *Nucl. Tracks Radiat. Meas.* 17, 207–214 · Galbraith (2005) *Statistics for Fission Track Analysis* · Hasebe et al. (2004) *Chem. Geol.* 207, 135–145 · Ketcham et al. (1999) *Am. Mineral.* 84, 1235–1255 · Ketcham et al. (2007) *Am. Mineral.* 92, 799–810 · Vermeesch (2017) *Chem. Geol.* 456, 19–27 · Vermeesch (2018) IsoplotR, *Geosci. Front.* 9, 1479–1493.
+
+---
+
+# Equations (original notes)
+
 
 ## Calculating Single Grain Ages
 
@@ -25,7 +99,7 @@ To calculate the single grain age standard error ( $\sigma\left[t\right]$ ):
 $$\sigma\left[t\right] = t\sqrt{\frac{1}{N_s}+\left[\frac{\sigma[C_U]}{[C_U]}\right]^2}$$
 Where, $N_s$ is the counted track density at the mineral surface $\sigma[C_U]$ is the propagated uncertainty of the 238U measurement and $C_U$ is the 238U measurement.
 
-It becomes apparent in the age equation that when the track density $d$ = 0, the age is mathematically not resolvable. However, this is not true geologically and has been referred to as the "zero tracks" problem (e.g., Vermeesch, 2017).  In the past, for External Detector Method dating, one could add a half count (0.5) to the spontaneous and induced tracks to solve the problem. For the LA-ICP-MS dating method, the concentration of U is measured directly and does not require an induced track count; therefore this simple solution does not work. The solution to this problem is beyond the scope of this github, however it effectively relies on recasting the LA-ICP-MS age equation into an "EDM-like" form, the full details of which can be found in Vermeesch, (2017). Here a simplified version has been developed using $\xi$ over $\zeta$ and assuming: 1) There are no uncertainties associated with $\xi$ and 2) The grains a homogenous in 238U implying that one laser spot per grain is sufficient. This would not be used until later steps in the FTAC however it's better to introduce it now alongside the "normal" age equation.
+It becomes apparent in the age equation that when the track count $N_s$ = 0, the age is mathematically not resolvable. However, this is not true geologically and has been referred to as the "zero tracks" problem (e.g., Vermeesch, 2017).  In the past, for External Detector Method dating, one could add a half count (0.5) to the spontaneous and induced tracks to solve the problem. For the LA-ICP-MS dating method, the concentration of U is measured directly and does not require an induced track count; therefore this simple solution does not work. The solution to this problem is beyond the scope of this github, however it effectively relies on recasting the LA-ICP-MS age equation into an "EDM-like" form, the full details of which can be found in Vermeesch, (2017). Here a simplified version has been developed using $\xi$ over $\zeta$ and assuming: 1) There are no uncertainties associated with $\xi$ and 2) The grains a homogenous in 238U implying that one laser spot per grain is sufficient. This would not be used until later steps in the FTAC however it's better to introduce it now alongside the "normal" age equation.
 
 Here, what the FTAC does in later steps is use a simple "if" statement to divert the single grain age equation from the one described above to the one described in Vermeesch (2017) if the track density $N_s$ is = 0.
 
@@ -34,13 +108,13 @@ $$t_0=\frac{1}{\lambda_d}\ln\Bigg[1+\lambda_d \ \xi \ \rho_i \frac{N_s + 0.5}{N_
 Where $t_0$ is the single grain age for 0-track grains and $N_i$ is the EDM-like induced track count (calculated below).
 
 $\rho_i$ converts the (log)normal distributed 238U measurement into a Poisson distributed EDM-like equivalent induced count over area $A$:
-$$\rho_i=\frac{C_U}{A} \ \sigma[C_U]^2$$
+$$\rho_i=\frac{C_U}{A \ \sigma[C_U]^2}$$
 
 And $N_i$ is simply:
 $$N_i=\Bigg[\frac{C_U}{\sigma[C_U]}\Bigg]^2$$
 
 Finally, in order to calculate the single grain age uncertainties associated with zero-track grains ( $\sigma\left[t_0\right]$ ), assuming there's no error associated with $\xi$:
-$$\sigma\left[t_0\right]=t\Bigg[\frac{1}{N_s+0.5}+\frac{1}{N_i+0.5}\Bigg]^2$$
+$$\sigma\left[t_0\right]=t_0\sqrt{\frac{1}{N_s+0.5}+\frac{1}{N_i+0.5}}$$
 
 ## Calculating Pooled and Central ages
 

@@ -1,0 +1,77 @@
+/* FT Age Calculator additions on top of SciPlot's style.css */
+.layout { grid-template-columns: 350px minmax(0, 1fr); }
+.controls .row > input[type=text] { flex: 1; }
+.row > input[type=color] { flex: 0 0 48px; height: 28px; padding: 0 2px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+
+.metagrid { display: grid; grid-template-columns: 1fr; gap: 0.1rem; }
+.metagrid .row { margin: 0.2rem 0; }
+.metagrid .row > label { flex-basis: 110px; font-size: 0.8rem; }
+
+.gchips { display: flex; flex-wrap: wrap; gap: 0.3rem; margin: 0.6rem 0 0.3rem; }
+.gchip { font-size: 0.78rem; padding: 0.22rem 0.5rem; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--accent); color: var(--accent-ink); box-shadow: inset 0 -2px 0 var(--link); cursor: pointer; }
+.gchip.off { background: var(--raised); color: var(--muted); box-shadow: none; text-decoration: line-through; }
+.gchip.auto { background: transparent; color: #6e6e73; border-style: dashed; cursor: not-allowed; box-shadow: none; text-decoration: line-through; }
+.gchip.flag::after { content: " ⚑"; color: var(--warn); }
+.gchip:hover:not(.auto) { filter: brightness(1.12); }
+
+.notes { max-height: 300px; }
+.notes table { width: 100%; }
+.notes td { white-space: normal; text-align: left; font-size: 0.76rem; }
+
+.kinds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.3rem; }
+.kinds button { background: var(--raised); color: var(--muted); border: 1px solid var(--line); font-size: 0.82rem; padding: 0.4rem 0.2rem; }
+.kinds button.on { background: var(--accent); color: var(--accent-ink); box-shadow: inset 0 -2px 0 var(--link); }
+.seg button.on { background: var(--accent); color: var(--accent-ink); }
+
+.xi { font-family: var(--mono); font-size: 0.78rem; background: var(--bg); border-left: 2px solid var(--link); border-radius: 0 6px 6px 0;
+  padding: 0.4rem 0.6rem; margin: 0.5rem 0; line-height: 1.5; }
+.cmp { font-size: 0.78rem; margin-top: 0.5rem; color: var(--muted); line-height: 1.45; }
+.cmp b { color: var(--ink); font-weight: 600; }
+.cmp .diff { color: var(--warn); }
+
+.results { padding: 0.7rem 0.9rem; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.55rem; }
+.tile { background: var(--raised); border: 1px solid var(--line); border-radius: 8px; padding: 0.45rem 0.65rem; }
+.tile .k { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.tile .v { font-size: 1.15rem; font-weight: 650; margin-top: 0.1rem; font-variant-numeric: tabular-nums; }
+.tile .s { font-size: 0.75rem; color: var(--muted); margin-top: 0.1rem; }
+.tile.main { border-left: 3px solid var(--link); }
+.tile .pass { color: var(--ok); }
+.tile .fail { color: var(--fail); }
+#resNote { margin-top: 0.5rem; }
+#resNote:empty { display: none; }
+
+.exlist { display: grid; gap: 0.4rem; }
+.exlist .hint { margin: -0.2rem 0 0.2rem; }
+.btnlink { display: inline-block; padding: 0.35rem 0.7rem; border: 1px solid var(--line); border-radius: 6px; background: var(--raised);
+  color: var(--ink); text-decoration: none; font-size: 0.85rem; }
+.btnlink:hover { border-color: #8e8e93; color: var(--ink); }
+
+.scroll.tall { max-height: 520px; }
+#gtable td.chk, #gtable th.chk { text-align: center; }
+#gtable tr.rm td { color: #6e6e73; }
+#gtable tr.rm td.reason { color: var(--warn); }
+#gtable tr.flag td.id::after { content: " ⚑"; color: var(--warn); }
+#gtable td.reason { text-align: left; white-space: normal; min-width: 140px; font-size: 0.74rem; }
+#gtable tbody tr { cursor: pointer; }
+#gtable tbody tr:hover td { background: var(--accent-soft); }
+#gtable input { accent-color: var(--link); }
+
+.method summary { list-style: none; cursor: pointer; }
+.method summary::-webkit-details-marker { display: none; }
+.method summary h2 { display: inline; }
+.method summary::before { content: "▸ "; color: var(--muted); }
+.method[open] summary::before { content: "▾ "; }
+.mtext { font-size: 0.86rem; line-height: 1.5; max-width: 980px; }
+.mtext p { margin: 0.5rem 0; }
+
+.stage img { max-height: calc(100vh - 7rem); width: auto; }
+.stage canvas { cursor: default; }
+.stage.hot canvas { cursor: pointer; }
+.tip b { color: var(--link-hover); }
+.tip .out { color: var(--fail); }
+@media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+.controls .row > input[type=number] { flex: 1 1 auto; min-width: 0; }
+.tiles { grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); }
+.tile .k { text-transform: none; letter-spacing: 0.02em; font-size: 0.74rem; }

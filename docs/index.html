@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="theme-color" content="#282828">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FT Age Calculator – LA-ICP-MS fission-track ages in the browser</title>
+  <meta name="description" content="Calculate LA-ICP-MS fission-track single-grain, pooled and central ages, with radial plots, age distributions and track lengths, using Python and matplotlib in your browser. Your data never leaves your computer.">
+  <link rel="stylesheet" href="style.css?v=3">
+  <link rel="stylesheet" href="ftac.css?v=3">
+  <script src="https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <div>
+        <h1>FT Age Calculator</h1>
+        <p class="tag">LA-ICP-MS fission-track ages (ξ method), central ages, radial plots and track lengths – Python and matplotlib running in your browser. Your data never leaves your computer.</p>
+      </div>
+    </div>
+    <div class="status" id="status" aria-live="polite">Starting Python…</div>
+  </header>
+
+  <main class="layout">
+    <div class="toolcol">
+      <div class="toolhead">
+        <nav class="tooltabs" id="tabs" role="tablist" aria-label="Tool sets">
+          <button type="button" data-tt="data" title="Load a workbook, choose the sample, metadata">Data</button>
+          <button type="button" data-tt="grains" title="Include or exclude grains">Grains</button>
+          <button type="button" data-tt="ages" title="Constants, ξ, central-age and error methods, rmr0/eCl">Ages</button>
+          <button type="button" data-tt="plot" title="Plot type and what is shown">Plot</button>
+          <button type="button" data-tt="style" title="Figure size, fonts, colours">Style</button>
+          <button type="button" data-tt="export" title="Figures, summary workbook, CSV tables">Export</button>
+        </nav>
+      </div>
+      <aside class="controls">
+
+        <!-- ================================================================ DATA -->
+        <div class="ttpane" data-tt="data">
+          <details class="sec" open>
+            <summary>Workbook</summary>
+            <div id="drop" class="drop" tabindex="0" role="button">
+              <strong>Drop a workbook here</strong> or click to choose<br>
+              <span class="hint">.xlsx / .xls using the FT dating template (one sample per sheet)</span>
+              <div id="fname" class="fname"></div>
+            </div>
+            <input type="file" id="file" accept=".xlsx,.xlsm,.xls" hidden>
+            <div class="row">
+              <label for="example">Or try</label>
+              <select id="example">
+                <option value="">an example…</option>
+                <option value="examples/Example File.xlsx">Example File.xlsx (3 samples)</option>
+              </select>
+            </div>
+            <p class="hint"><a href="templates/Blank Sheet.xlsx" download>Download the blank template</a>. Keep its rows in place: metadata in rows 2–3, grain and length headers in row 5.</p>
+            <div class="row" id="sheetRow" hidden><label for="sheet">Sample (sheet)</label><select id="sheet"></select></div>
+            <div id="loadWarn" class="err"></div>
+          </details>
+
+          <details class="sec" id="sec-meta">
+            <summary>Metadata <span class="badge" id="b-meta"></span></summary>
+            <p class="hint">Read from the sheet; edit to change what goes into the exports.</p>
+            <div id="metaFields" class="metagrid"></div>
+            <div class="actions">
+              <button type="button" class="ghost small" id="metaSaveDef" title="Remember lab, analyst, standards etc. for blank fields">Save as my defaults</button>
+              <button type="button" class="ghost small" id="metaApplyDef">Fill blanks from my defaults</button>
+              <button type="button" class="ghost small" id="metaReset">Reset to sheet</button>
+            </div>
+          </details>
+        </div>
+
+        <!-- ================================================================ GRAINS -->
+        <div class="ttpane" data-tt="grains" hidden>
+          <details class="sec" open>
+            <summary>Grains in the age <span class="badge" id="b-grains"></span></summary>
+            <p class="hint">Click a grain to include/exclude it, or click its point on the figure. Grains without an area, U or U error are removed automatically.</p>
+            <div class="actions">
+              <button type="button" class="ghost small" id="gAll">Include all</button>
+              <button type="button" class="ghost small" id="gBad">Exclude “Bad? = Yes”</button>
+              <button type="button" class="ghost small" id="gInvert">Invert</button>
+            </div>
+            <div id="chips" class="gchips"></div>
+          </details>
+          <details class="sec" open>
+            <summary>Notes &amp; flags</summary>
+            <div id="notes" class="scroll notes"></div>
+          </details>
+        </div>
+
+        <!-- ================================================================ AGES -->
+        <div class="ttpane" data-tt="ages" hidden>
+          <details class="sec" open>
+            <summary>Age methods</summary>
+            <div class="row"><label for="ca_method">Central age</label>
+              <select id="ca_method" data-cfg>
+                <option value="galbraith">Galbraith (2005) – as IsoplotR (recommended)</option>
+                <option value="legacy">Original sheet (Newton–Raphson)</option>
+              </select></div>
+            <div class="row"><label for="pooled_err">Pooled 1σ</label>
+              <select id="pooled_err" data-cfg>
+                <option value="poisson">Poisson ΣNs + U errors (recommended)</option>
+                <option value="legacy">Original sheet (weighted scatter)</option>
+              </select></div>
+            <div class="row"><label for="uerr">U error column</label>
+              <select id="uerr" data-cfg>
+                <option value="2se">is 2SE (halve it)</option>
+                <option value="1se">is 1SE</option>
+              </select></div>
+            <div class="row"><label for="xi_err" title="Systematic uncertainty of ξ (R, q, λf, U standard), added in quadrature to pooled and central age errors">ξ syst. error (%)</label><input type="number" id="xi_err" data-cfg value="0" min="0" step="0.5"></div>
+            <div class="row"><label for="decimals">Age decimals</label>
+              <select id="decimals" data-cfg><option>1</option><option>2</option><option>3</option><option>4</option></select></div>
+            <div id="cmpBox" class="cmp"></div>
+          </details>
+
+          <details class="sec" open>
+            <summary>Constants &amp; ξ <span class="badge" id="b-xi"></span></summary>
+            <div class="row"><label>Mineral</label>
+              <div class="seg" id="mineralSeg">
+                <button type="button" data-min="Apatite" class="on">Apatite</button>
+                <button type="button" data-min="Zircon">Zircon</button>
+                <button type="button" data-min="Monazite">Monazite</button>
+              </div></div>
+            <div class="row"><label for="R" title="Etchable range of one fission fragment (cm): ≈ half the unannealed confined track length. 7.5e-4 Fish Canyon, 7.17e-4 Durango apatite">R (cm)</label>
+              <input type="number" id="R" data-cfg step="0.0001" value="0.000717"></div>
+            <div class="row"><label for="Rpreset"></label>
+              <select id="Rpreset"><option value="">preset…</option><option value="0.00075">7.5e-4 (Ap, FCT)</option><option value="0.000717">7.17e-4 (Ap, Durango)</option><option value="0.00054">5.4e-4 (Zircon)</option><option value="0.000539">5.39e-4 (Monazite)</option></select></div>
+            <div class="row"><label for="q" title="Detection (etching + counting) efficiency">q (etch eff.)</label><input type="number" id="q" data-cfg step="0.01" value="0.93"></div>
+            <div class="row"><label for="d">d (g/cm³)</label><input type="number" id="d" data-cfg step="0.01" value="3.21"></div>
+            <div class="row"><label for="M">M ²³⁸U (g/mol)</label><input type="number" id="M" data-cfg step="0.001" value="238.051"></div>
+            <div class="row"><label for="ld">λd (1/yr)</label><input type="text" id="ld" data-cfg value="1.55125e-10"></div>
+            <div class="row"><label for="lf">λf (1/yr)</label><input type="text" id="lf" data-cfg value="8.52e-17"></div>
+            <div class="row"><label for="No">N₀ (1/mol)</label><input type="text" id="No" data-cfg value="6.0221409e23"></div>
+            <div class="xi" id="xiOut"></div>
+            <button type="button" class="ghost small" id="constReset">Reset constants</button>
+          </details>
+
+          <details class="sec">
+            <summary>Kinetics: rmr0 &amp; eCl <span class="badge" id="b-kin"></span></summary>
+            <div class="row"><label for="etchant">Etchant</label>
+              <select id="etchant" data-cfg><option>5M HNO3</option><option selected>5.5M HNO3</option><option>6M HCl</option><option>KOH-NaOH</option><option>Other</option></select></div>
+            <div class="row"><label for="rmr0model">rmr0 from Dpar</label>
+              <select id="rmr0model" data-cfg><option value="2007">Ketcham et al. 2007</option><option value="1999">Carlson/Ketcham 1999</option></select></div>
+            <label class="check"><input type="checkbox" id="cap084" data-cfg checked> Cap rmr0 at 0.84 (Dpar below the calibrated range)</label>
+            <div class="row"><label for="eclmodel">eCl from rmr0</label>
+              <select id="eclmodel" data-cfg><option value="2007">Ketcham et al. 2007</option><option value="1999">Ketcham/Carlson 1999</option></select></div>
+            <p class="hint">rmr0 estimates from Dpar only apply to 5 M or 5.5 M HNO₃ etching.</p>
+          </details>
+          <details class="sec">
+            <summary>Track lengths</summary>
+            <label class="check"><input type="checkbox" id="lbad_exclude" data-cfg checked> Leave out lengths marked “Bad? = Yes”</label>
+          </details>
+        </div>
+
+        <!-- ================================================================ PLOT -->
+        <div class="ttpane" data-tt="plot" hidden>
+          <details class="sec" open>
+            <summary>Figure</summary>
+            <div class="kinds" id="kindSeg">
+              <button type="button" data-kind="summary" class="on">Summary</button>
+              <button type="button" data-kind="radial">Radial</button>
+              <button type="button" data-kind="kde">Distribution</button>
+              <button type="button" data-kind="scatter">X–Y</button>
+              <button type="button" data-kind="lengths">Lengths</button>
+            </div>
+            <p class="hint" id="kindHint"></p>
+          </details>
+
+          <details class="sec" open data-for="summary scatter radial">
+            <summary>Colour</summary>
+            <div class="row"><label for="cvar1">Colour by</label><select id="cvar1" data-plot class="varsel" data-none="1"></select></div>
+            <div class="row" data-for="summary"><label for="cvar2">Lower panels</label><select id="cvar2" data-plot class="varsel" data-auto="1"></select></div>
+            <div class="row"><label for="cmap">Colour map</label><select id="cmap" data-plot></select></div>
+            <div class="row" data-for="summary"><label for="cmap2">Lower map</label><select id="cmap2" data-plot></select></div>
+            <label class="check"><input type="checkbox" id="midnorm" data-plot checked> Centre the colour scale on the mean</label>
+          </details>
+
+          <details class="sec" open data-for="summary">
+            <summary>Summary panels</summary>
+            <div class="row"><label for="layout">Layout</label><select id="layout" data-plot><option value="4">4 panels (original)</option><option value="2">2 panels (top row)</option></select></div>
+            <div class="row"><label for="rvar1">Top right</label><select id="rvar1" data-plot class="varsel"></select></div>
+            <label class="check"><input type="checkbox" id="rlog1" data-plot checked> Log scale (top right)</label>
+            <div class="row"><label for="rvar2">Lower right</label><select id="rvar2" data-plot class="varsel" data-auto="1"></select></div>
+            <label class="check"><input type="checkbox" id="hist" data-plot checked> Age histogram behind the points</label>
+            <label class="check"><input type="checkbox" id="textbox" data-plot checked> Results text box</label>
+            <label class="check"><input type="checkbox" id="list_removed" data-plot checked> List removed grains in the text box</label>
+          </details>
+
+          <details class="sec" open data-for="scatter">
+            <summary>Axes</summary>
+            <div class="row"><label for="xvar">X</label><select id="xvar" data-plot class="varsel"></select></div>
+            <div class="row"><label for="yvar">Y</label><select id="yvar" data-plot class="varsel"></select></div>
+            <div class="checks4">
+              <label class="check"><input type="checkbox" id="xlog" data-plot> Log X</label>
+              <label class="check"><input type="checkbox" id="xerr" data-plot checked> X error bars</label>
+            </div>
+          </details>
+
+          <details class="sec" open data-for="kde">
+            <summary>Distribution</summary>
+            <label class="check"><input type="checkbox" id="kde_log" data-plot checked> Log age axis (KDE in log space)</label>
+            <label class="check"><input type="checkbox" id="kde" data-plot checked> KDE</label>
+            <div class="row"><label for="kde_bw" title="0 = Silverman's rule. In log units when the axis is log, else Ma">Bandwidth</label><input type="number" id="kde_bw" data-plot value="0" min="0" step="0.01"></div>
+            <label class="check"><input type="checkbox" id="pdp" data-plot> PDP (sum of grain Gaussians)</label>
+            <label class="check"><input type="checkbox" id="hist_k" data-plot checked> Histogram</label>
+            <div class="row"><label for="bins">Bins (0 = auto)</label><input type="number" id="bins" data-plot value="0" min="0" step="1"></div>
+            <label class="check"><input type="checkbox" id="rug" data-plot checked> Single-grain ages ± 1σ below</label>
+          </details>
+
+          <details class="sec" open data-for="lengths">
+            <summary>Lengths</summary>
+            <div class="row"><label for="lpanel">Panels</label><select id="lpanel" data-plot><option value="both">Histogram + angle to c-axis</option><option value="hist">Histogram only</option></select></div>
+            <div class="row"><label for="lbin">Bin width (µm)</label><input type="number" id="lbin" data-plot value="1" min="0.25" step="0.25"></div>
+          </details>
+
+          <details class="sec" open data-for="summary scatter radial kde">
+            <summary>Show</summary>
+            <div class="checks4">
+              <label class="check"><input type="checkbox" id="bands" data-plot checked> Age bands</label>
+              <label class="check" data-for="summary scatter kde"><input type="checkbox" id="show_pooled" data-plot checked> Pooled</label>
+              <label class="check"><input type="checkbox" id="show_central" data-plot checked> Central</label>
+              <label class="check"><input type="checkbox" id="labels" data-plot checked> Grain labels</label>
+              <label class="check" data-for="radial scatter"><input type="checkbox" id="show_excl" data-plot checked> Excluded (×)</label>
+              <label class="check"><input type="checkbox" id="legend" data-plot checked> Legend</label>
+              <label class="check" data-for="summary scatter"><input type="checkbox" id="ylog" data-plot> Log age axis</label>
+              <label class="check" data-for="radial"><input type="checkbox" id="textbox_r" data-plot checked> Text box</label>
+            </div>
+            <div class="row"><label for="sig">Error bars / bands</label><select id="sig" data-plot><option value="1">1σ</option><option value="2">2σ</option></select></div>
+          </details>
+        </div>
+
+        <!-- ================================================================ STYLE -->
+        <div class="ttpane" data-tt="style" hidden>
+          <details class="sec" open>
+            <summary>Size &amp; text</summary>
+            <div class="row"><label for="width">Width (in)</label><input type="number" id="width" data-plot step="0.5" min="2" placeholder="auto"></div>
+            <div class="row"><label for="height">Height (in)</label><input type="number" id="height" data-plot step="0.5" min="2" placeholder="auto"></div>
+            <div class="row"><label for="font">Font size</label><input type="number" id="font" data-plot value="10" min="5" max="24"></div>
+            <div class="row"><label for="title">Title</label><input type="text" id="title" data-plot placeholder="sample name"></div>
+            <div class="row"><label for="ticks">Ticks</label><select id="ticks" data-plot><option value="out">outward</option><option value="in">inward</option></select></div>
+          </details>
+          <details class="sec" open>
+            <summary>Markers &amp; colours</summary>
+            <div class="row"><label for="msize">Marker size</label><input type="number" id="msize" data-plot value="120" min="10" step="10"></div>
+            <div class="row"><label for="band_color">Central band</label><input type="color" id="band_color" data-plot value="#6495ed"></div>
+            <div class="row"><label for="kde_color">KDE line</label><input type="color" id="kde_color" data-plot value="#be5103"></div>
+            <div class="row"><label for="lcolor">Length bars</label><input type="color" id="lcolor" data-plot value="#9aa7b8"></div>
+            <button type="button" class="ghost small" id="plotReset">Reset plot settings</button>
+          </details>
+        </div>
+
+        <!-- ================================================================ EXPORT -->
+        <div class="ttpane" data-tt="export" hidden>
+          <details class="sec" open>
+            <summary>Figure</summary>
+            <div class="row"><label for="expname">File name</label><input type="text" id="expname" placeholder="sample" spellcheck="false"></div>
+            <div class="row-inline">
+              <button type="button" data-exp="pdf" disabled>PDF</button>
+              <button type="button" data-exp="svg" disabled>SVG</button>
+              <button type="button" data-exp="png" disabled>PNG</button>
+              <label class="inline">at <select id="dpi"><option>300</option><option selected>600</option><option>1200</option></select> dpi</label>
+            </div>
+            <label class="check"><input type="checkbox" id="transparent"> Transparent background</label>
+            <p class="hint">PDF embeds TrueType fonts; SVG keeps text editable.</p>
+          </details>
+          <details class="sec" open>
+            <summary>Tables</summary>
+            <div class="exlist">
+              <button type="button" class="ghost" id="xSummary" disabled>Summary workbook (.xlsx)</button>
+              <span class="hint">Summary table laid out like the notebook export, plus removed grains, variables, settings, single-grain body, raw lengths and a QTQt copy-paste sheet.</span>
+              <button type="button" class="ghost" id="xAges" disabled>Single-grain ages (.csv)</button>
+              <button type="button" class="ghost" id="xLengths" disabled>Lengths (.csv)</button>
+              <button type="button" class="ghost" id="xPooled" disabled>This sample, one row (.csv)</button>
+            </div>
+          </details>
+          <details class="sec" open>
+            <summary>All samples</summary>
+            <p class="hint">One row per sheet (as <code>pooled_age_summary.csv</code>). Each sheet uses the grains you selected for it, or leaves out “Bad? = Yes” grains if you haven't opened it.</p>
+            <button type="button" class="ghost" id="xBatch" disabled>All samples in this workbook (.csv)</button>
+          </details>
+          <details class="sec">
+            <summary>Python</summary>
+            <p class="hint">The calculations and figures come from one Python file you can also run yourself.</p>
+            <a class="btnlink" href="ftcalc.py" download>Download ftcalc.py</a>
+          </details>
+        </div>
+      </aside>
+    </div>
+
+    <section class="views">
+      <div id="banner" class="banner" hidden><span id="bannerText"></span></div>
+
+      <div class="figpanel results" id="results" hidden>
+        <div class="tiles" id="tiles"></div>
+        <div class="hint" id="resNote"></div>
+      </div>
+
+      <div class="figpanel">
+        <div class="figtools">
+          <span class="hint" id="figHint">Hover a point for the grain; click to include or exclude it.</span>
+          <span class="readout" id="readout"></span>
+        </div>
+        <div class="figwrap" id="figwrap">
+          <div class="placeholder" id="placeholder">
+            <p><strong>Load a workbook</strong> (Data tab) or try the example.</p>
+            <p class="hint">Python, numpy, pandas and matplotlib load in the background (about 15 s the first time).</p>
+          </div>
+          <div class="stage" id="stage">
+            <img id="figimg" alt="Figure">
+            <canvas id="overlay"></canvas>
+            <div class="tip" id="tip" hidden></div>
+          </div>
+        </div>
+        <div id="err" class="err"></div>
+      </div>
+
+      <div class="datapanel">
+        <div class="calc-head">
+          <h2>Single grains</h2>
+          <span class="hint" id="tableHint"></span>
+          <span class="spacer"></span>
+          <label class="check"><input type="checkbox" id="showRemoved" checked> Show removed</label>
+        </div>
+        <div class="scroll tall"><table id="gtable"></table></div>
+      </div>
+
+      <details class="datapanel method">
+        <summary><h2>Method &amp; equations</h2></summary>
+        <div class="mtext">
+          <p><b>Single-grain ages</b> (ξ method, Hasebe et al. 2004): t = (1/λ<sub>d</sub>) ln[1 + λ<sub>d</sub> ξ ρ<sub>s</sub>/C<sub>U</sub>], with ξ = M<sub>238</sub> / (λ<sub>f</sub> N<sub>0</sub> d R q × 10⁻⁶) and ρ<sub>s</sub> = N<sub>s</sub>/A. 1σ: t √(1/N<sub>s</sub> + (σ<sub>U</sub>/C<sub>U</sub>)²).</p>
+          <p><b>Zero-track grains</b> (Vermeesch 2017, as in IsoplotR): N<sub>i</sub> = (C<sub>U</sub>/σ<sub>U</sub>)², ρ<sub>i</sub> = C<sub>U</sub>/(A σ<sub>U</sub>²), t = (1/λ<sub>d</sub>) ln[1 + λ<sub>d</sub> ξ ρ<sub>i</sub> (N<sub>s</sub>+½)/(N<sub>i</sub>+½)], 1σ = t √(1/(N<sub>s</sub>+½) + 1/(N<sub>i</sub>+½)).</p>
+          <p><b>Pooled age</b>: ΣN<sub>s</sub>/Σ(C<sub>U</sub>A) in the age equation. 1σ (recommended): t √(1/ΣN<sub>s</sub> + Σ(Aσ<sub>U</sub>)²/(ΣC<sub>U</sub>A)²); only meaningful when P(χ²) &gt; 5%.</p>
+          <p><b>χ²</b> on z = ln t, s = σ<sub>t</sub>/t: Σ(z/s)² − (Σz/s²)²/Σ(1/s²), P from χ² with n−1 d.o.f.</p>
+          <p><b>Central age and dispersion</b> (Galbraith 2005, eq. 6.9; the same equation as IsoplotR): w = 1/(σ²+s²), μ = Σwz/Σw, and σ such that Σw²(z−μ)² = Σw (σ = 0 if no positive solution). Central age = e<sup>μ</sup> ± e<sup>μ</sup>/√Σw; dispersion = 100σ %.</p>
+          <p><b>Radial plot</b> (Galbraith 1990): x = t/σ<sub>t</sub>, y = (ln t − ln t<sub>c</sub>)/(σ<sub>t</sub>/t); the shaded band is ±2 around the central age.</p>
+          <p><b>rmr0 from Dpar</b> (5.5 M HNO₃; 5 M converted with Dpar<sub>5.5</sub> = 0.9231 Dpar<sub>5.0</sub> + 0.2515): Ketcham et al. 2007, rmr0 = 0.84[(4.58 − Dpar)/2.98]<sup>0.21</sup>; Carlson/Ketcham 1999, rmr0 = 1 − exp[0.647(Dpar − 1.75) − 1.834]. Both reach 0.84 at the low-Dpar end (1.60 and 1.75 µm) and are capped there by default. <b>eCl</b> from rmr0: 1 − [(rmr0/0.857015)<sup>1/0.23</sup> + 0.13] (2007) or [ln(1−rmr0)+1.834]/2.107 (1999).</p>
+          <p>Full notes and a list of changes from the original notebook: <a href="https://github.com/malcmcmreal/Fission-Track-Age-Calculator#method-review">README</a>.</p>
+        </div>
+      </details>
+    </section>
+  </main>
+  <footer>
+    FT Age Calculator · M. McMillan, Melbourne Thermochronology, University of Melbourne ·
+    <a href="https://github.com/malcmcmreal/Fission-Track-Age-Calculator">source on GitHub</a> ·
+    runs on <a href="https://pyodide.org">Pyodide</a>, styled after <a href="https://malcmcmreal.github.io/sciplot/">SciPlot</a>
+  </footer>
+  <script src="app.js?v=3"></script>
+</body>
+</html>
