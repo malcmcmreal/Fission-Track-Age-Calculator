@@ -1592,17 +1592,6 @@ def _figure(p):
     fig = plt.figure(figsize=(w, h), layout="constrained")
     pts = []
     PLOTS[kind](fig, R, p, pts)
-    uses = {"summary": ("cvar1", "cvar2", "rvar1", "rvar2"), "radial": ("cvar1",), "scatter": ("cvar1", "xvar", "yvar"),
-            "kde": ("dcvar",)}.get(kind, ())
-    v1 = p.get("cvar1", "eU") if kind != "kde" else None
-    used = [p.get(kk, "eU" if kk in ("cvar1", "rvar1", "dcvar") else None) for kk in uses]
-    if kind == "radial" and p.get("mix", "0") not in ("0", 0, None, "") and p.get("mix_color", True):
-        used = []
-    if kind == "kde" and (p.get("dlayout") == "stack" or not p.get("rug", True)):
-        used = []
-    if "eU" in used:
-        fig.text(0.005, 0.002, "eU = U + 0.238·Th + 0.0012·Sm (ppm)", fontsize=max(p.get("font", 10) - 2, 6),
-                 color="0.35", ha="left", va="bottom")
     return fig, pts
 
 
