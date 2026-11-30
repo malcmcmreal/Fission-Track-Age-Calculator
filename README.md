@@ -9,15 +9,15 @@ The web app (in [`docs/`](docs/)) is a browser version of the Simple GUI noteboo
 
 1. **Data:** drop in a workbook that uses the template ([`docs/templates/Blank Sheet.xlsx`](docs/templates/Blank%20Sheet.xlsx), one sample per sheet), or try the example. Pick the sample (sheet). The metadata (sample, lab, standards, etchant…) is read from rows 2–3 and can be edited for the exports.
 2. **Grains:** include or exclude grains by clicking them, either here, in the grain table, or on the figure. Grains marked `Bad? = Yes` start excluded. Grains with no area, no U (lost or below LOD) or no U error are removed automatically, with the reason shown.
-3. **Ages:** the central-age and pooled-error methods, whether the U error column is 2SE or 1SE, an optional ξ systematic error, the constants and ξ (with quick values for apatite, zircon and monazite; R is entered in µm, 7.17 µm by default), the etchant and rmr0/eCl models. A box compares the result with the original sheet's methods.
+3. **Ages:** the central-age and pooled-error methods, whether the U error column is 2SE or 1SE, an optional ξ systematic error, the constants and ξ (with quick values for apatite, zircon and monazite; R is entered in µm, 7.17 µm by default, or estimated per grain or per sample from Dpar as R = l0/2 with l0 = 15.63 + 0.283·Dpar), the etchant and rmr0/eCl models. A box compares the result with the original sheet's methods.
 4. **Plot:** five figures, all matplotlib:
    - **Summary:** the four-panel figure from the notebook. Ages are coloured by eU, eCl or Dpar, or any other variable.
-   - **Radial:** a Galbraith radial plot.
+   - **Radial:** a Galbraith radial plot with log, square-root or linear transformation and optional 2–4-component (or BIC “auto”) mixture models, ported from IsoplotR's `normal_mixtures()` (Galbraith & Green 1990). Hover a grain to project its age onto the arc.
    - **Distribution:** a histogram, a KDE and a PDP of the ages.
    - **X–Y:** any two grain variables, e.g. age against eU.
-   - **Lengths:** the track-length histogram, and length against angle to the c-axis.
+   - **Lengths:** the track-length histogram (lab style: stepped bars, dashed mean, count and relative frequency, orange KDE, bins optionally coloured by Dpar, angle, rmr0 or z-depth), length against angle to the c-axis, and a second row with **c-axis projected lengths** (Ketcham et al. 2007a). Click a track in an angle panel to remove it or add it back.
 
-   Hover over a point to see the grain. Click it to exclude or include it.
+   Hover over a point to see the grain. Click it to exclude or include it; “Show removed grains” hides or shows them.
 5. **Style:** figure size, font size, title, ticks, marker size and colours.
 6. **Export:**
    - Figures as PDF, SVG or PNG.
@@ -90,7 +90,9 @@ IsoplotR's built-in *absolute* ζ for apatite (format 3) uses L = 16.2 µm, d = 
 - **ζ calibration against an age standard.** Instead of an absolute ξ (R, q, λf and the U standard all carry bias), IsoplotR can fit ζ<sub>icp</sub> to Durango or Fish Canyon grains (`set.zeta`). Calibrating ξ against your Durango measurements would remove that systematic bias. Until then, the optional “ξ syst. error (%)” adds it to the pooled and central age errors.
 - **Several laser spots per grain.** IsoplotR averages the log-U of multiple spots and scales the variance by spot area over counted area (`get_UsU`). The template has one U per grain. If you start using several spots, this is worth adding.
 - **Low-track grains.** The log-age random-effects model treats ln t as Gaussian with s² = 1/Ns + (σU/U)², which is poor for grains with only a few tracks. Vermeesch (2017) applies the EDM-equivalent counts only to zero-track grains, and that is what IsoplotR and this app do. For very low-ρs samples, a useful check is to put every grain into EDM-equivalent counts and use Galbraith's binomial central age.
-- **Not included yet:** c-axis projected lengths (Ketcham et al. 2007), and minimum-age or mixture models on the radial plot.
+- **c-axis projection** (added): Ketcham et al. (2007a) Eqs. 1a, 1b and 2 with Table 1 parameters (Carlson 1999 for 5.5 M HNO₃, Barbarand 2003 analyst 1 for 5.0 M; analyst 3 selectable). The paper prints s₀ = π/exp(l<sub>c,alr</sub>s₁); its Fig. 5 model contours (bends at ≈30° and ≈49° for l<sub>c</sub> = 10 and 11 µm, analyst 1) and the stated onset of accelerated length reduction at l<sub>c</sub> ≈ 13 µm only match **π/2**, which is what is used. Each track is projected to the l<sub>c</sub> whose model curve passes through (l, φ).
+- **Initial length from Dpar** (added): l0 = 15.63 + 0.283·Dpar and lc0 = 16.10 + 0.205·Dpar (5.5 M HNO₃; the coefficients used in HeFTy/pyFTracks, attributed to Carlson et al. 1999; please confirm against your reference). Using R = l0/2 instead of 7.17 µm makes ages ~10% younger for Dpar ≈ 1.4 µm.
+- **Not included yet:** the minimum age model.
 
 ### References
 Galbraith (1990) *Nucl. Tracks Radiat. Meas.* 17, 207–214 · Galbraith (2005) *Statistics for Fission Track Analysis* · Hasebe et al. (2004) *Chem. Geol.* 207, 135–145 · Ketcham et al. (1999) *Am. Mineral.* 84, 1235–1255 · Ketcham et al. (2007) *Am. Mineral.* 92, 799–810 · Vermeesch (2017) *Chem. Geol.* 456, 19–27 · Vermeesch (2018) IsoplotR, *Geosci. Front.* 9, 1479–1493.

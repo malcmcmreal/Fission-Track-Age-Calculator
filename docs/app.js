@@ -1,7 +1,7 @@
 // FT Age Calculator front end. The maths and figures live in ftcalc.py (run by Pyodide);
 // this file handles the controls, file loading, the results/table and the clickable figure.
 
-const PY_VERSION = 6;              // bump with ?v= in index.html when ftcalc.py changes
+const PY_VERSION = 7;              // bump with ?v= in index.html when ftcalc.py changes
 const LS_KEY = 'ftac-settings-v1';
 const LS_META = 'ftac-meta-defaults';
 const $ = (id) => document.getElementById(id);
@@ -12,6 +12,7 @@ let book = null;            // { name, bytes, sheets: [{name, ok, n}] }
 let sample = null;          // select_sample() result
 let res = null;             // compute() result
 let excl = {};              // sheet -> [grain ids] user-excluded
+let lexcl = {};             // sheet -> [length keys] user-removed track lengths
 let metaEdits = {};         // sheet -> {key: value}
 let kind = 'summary';
 let last = null;            // last render { points, w, h }
@@ -29,7 +30,7 @@ const KIND_HINT = {
   radial: 'Galbraith radial plot: precision (t/σ) against standardised estimate; read ages off the arc. The band is ±2 about the central age.',
   kde: 'Histogram, kernel density estimate and (optionally) PDP of the single-grain ages, with each age ± 1σ underneath.',
   scatter: 'Any two grain variables against each other, e.g. age against eU, Dpar or eCl.',
-  lengths: 'Confined track-length histogram with MTL ± SD, and length against angle to the c-axis.',
+  lengths: 'Confined track lengths (MTL ± SD) and length against angle to the c-axis; second row: c-axis projected lengths (Ketcham et al. 2007).',
 };
 
 // ------------------------------------------------------------------ status / errors
@@ -82,6 +83,7 @@ function getCfg() {
   c.xi_err = +c.xi_err || 0;
   c.mineral = document.querySelector('#mineralSeg .on')?.dataset.min || 'Apatite';
   c.excluded = sample ? (excl[sample.sheet] || []) : [];
+  c.lexcluded = sample ? (lexcl[sample.sheet] || []) : [];
   return c;
 }
 function getPlot() {
@@ -131,7 +133,7 @@ function setKind(k, rerender = true) {
   document.querySelectorAll('#kindSeg button').forEach((b) => b.classList.toggle('on', b.dataset.kind === k));
   document.querySelectorAll('[data-for]').forEach((el) => { el.hidden = !el.dataset.for.split(' ').includes(k); });
   $('kindHint').textContent = KIND_HINT[k];
-  $('figHint').textContent = k === 'lengths' ? 'Track lengths (not clickable).' : 'Hover a point for the grain; click to include or exclude it.';
+  $('figHint').textContent = k === 'lengths' ? 'Hover a track in an angle panel; click to remove it or add it back.' : 'Hover a point for the grain; click to include or exclude it.';
   if (rerender) { saveSettings(); scheduleRender(0); }
 }
 $('kindSeg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setKind(b.dataset.kind); });
@@ -171,7 +173,7 @@ function xiText(c) {
 // ------------------------------------------------------------------ loading
 async function setBook(name, bytes) {
   book = { name, bytes };
-  excl = {}; metaEdits = {};
+  excl = {}; lexcl = {}; metaEdits = {};
   $('fname').textContent = name;
   $('expname').value = '';
   if (F) openBook(); else status('Starting Python… (your file will load when ready)');
@@ -313,6 +315,14 @@ function toggleGrain(id) {
   if (i >= 0) list.splice(i, 1); else list.push(id);
   compute();
 }
+function toggleLength(key) {
+  if (!sample) return;
+  const list = lexcl[sample.sheet] || (lexcl[sample.sheet] = []);
+  const i = list.indexOf(key);
+  if (i >= 0) list.splice(i, 1); else list.push(key);
+  compute();
+}
+$('lexReset').addEventListener('click', () => { if (sample) { lexcl[sample.sheet] = []; compute(); } });
 $('chips').addEventListener('click', (e) => { const b = e.target.closest('.gchip'); if (b) toggleGrain(b.dataset.g); });
 $('gAll').addEventListener('click', () => { if (sample) { excl[sample.sheet] = []; compute(); } });
 $('gBad').addEventListener('click', () => {
@@ -332,14 +342,23 @@ function onCfg() { saveSettings(); clearTimeout(computeTimer); computeTimer = se
 function compute() {
   const c = getCfg();
   const x = xiText(c);
-  $('xiOut').innerHTML = x.html;
+  const rDp = c.r_mode !== 'fixed';
+  $('R').disabled = rDp; $('Rpreset').disabled = rDp; $('rHint').hidden = !rDp;
+  $('xiOut').innerHTML = rDp ? 'ξ varies with R from Dpar – see below once calculated' : x.html;
   $('b-xi').textContent = `ξ ${x.xi.toFixed(1)}`;
   $('b-kin').textContent = `${c.etchant}, ${c.rmr0model}`;
   if (!F || !sample) return;
   $('err').textContent = '';
   try {
     res = call('compute', JSON.stringify(c));
+    if (c.r_mode !== 'fixed' && res.summary.n) {
+      $('xiOut').innerHTML = `${esc(res.summary.r_note)}<br>mean ξ = ${res.summary.xi.toExponential(4)} yr cm² ppm<br>IsoplotR ζ (mean) = ${res.summary.zeta_isoplotr.toExponential(4)}`;
+      $('b-xi').textContent = `R ${res.summary.R_mean.toFixed(2)} µm`;
+    }
     renderChips();
+    const nl = res.summary.l_user_removed || 0;
+    $('lexInfo').textContent = nl ? `${nl} removed by hand.` : '';
+    $('lexReset').hidden = !nl;
     showResults();
     showTable();
     scheduleRender(0);
@@ -359,6 +378,7 @@ function showResults() {
     ['', 'Grains', `${S.n} <span class="s">of ${S.n_total}</span>`, `ΣNs = ${S.ns_tot ?? '–'}${S.nzero ? ` · ${S.nzero} zero-track` : ''}`],
   ];
   if (S.l_n) tiles.push(['', 'MTL', `${f(S.mtl, 2)} ± ${f(S.mtl_se, 2)} µm`, `SD ${f(S.mtl_sd, 2)} µm · n = ${S.l_n}${S.l_excluded ? ` (${S.l_excluded} left out)` : ''}`]);
+  if (S.lc_n) tiles.push(['', 'MTL, c-axis projected', `${f(S.lc_mean, 2)} ± ${f(S.lc_se, 2)} µm`, `SD ${f(S.lc_sd, 2)} µm · n = ${S.lc_n} · ${esc(S.cproj)}`]);
   tiles.push(['', 'Mean Dpar / eU', `${f(S.dpar_mean, 2)} µm`, `[eU] ${f(S.eU_mean, 1)} ± ${f(S.eU_sd, 1)} ppm`]);
   $('tiles').innerHTML = tiles.map(([cls, k, v, s]) => `<div class="tile ${cls}"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
   const notes = [];
@@ -380,15 +400,16 @@ function showTable() {
   const rows = res.grains.filter((g) => showRm || g.incl);
   const nf = (v, k) => (v === null || v === undefined ? '' : (+v).toFixed(k));
   const sci = (v) => (v === null || v === undefined ? '' : (+v).toExponential(3));
+  const rcol = res.summary.r_mode && res.summary.r_mode !== 'fixed';
   $('gtable').innerHTML = `<thead><tr><th class="chk">In</th><th class="txt">Grain</th><th>Ns</th><th>Area (cm²)</th><th>ρs (cm⁻²)</th>
-    <th>[U] ± 1σ</th><th>[eU]</th><th>Age ± 1σ (Ma)</th><th>Dpar</th><th>Cl</th><th>rmr0</th><th>rmr0ᴰ</th><th>eCl</th><th class="txt">Status</th></tr></thead><tbody>` +
+    <th>[U] ± 1σ</th><th>[eU]</th><th>Age ± 1σ (Ma)</th><th>Dpar</th>${rcol ? '<th>R (µm)</th>' : ''}<th>Cl</th><th>rmr0</th><th>rmr0ᴰ</th><th>eCl</th><th class="txt">Status</th></tr></thead><tbody>` +
     rows.map((g) => {
       const auto = g.reason && !g.reason.startsWith('User');
       return `<tr class="${g.incl ? '' : 'rm'}${g.bad || g.note ? ' flag' : ''}" data-g="${esc(g.id)}" title="${esc(g.note)}">
       <td class="chk"><input type="checkbox" ${g.incl ? 'checked' : ''} ${auto ? 'disabled' : ''}></td>
       <td class="txt id">${esc(g.label)}</td><td>${g.ns ?? ''}</td><td>${sci(g.area)}</td><td>${sci(g.ps)}</td>
       <td>${nf(g.u, 2)}${g.sU != null ? ' ± ' + nf(g.sU, 2) : ''}</td><td>${nf(g.eU, 1)}</td>
-      <td>${g.age != null ? nf(g.age, d) + ' ± ' + nf(g.age_se, d) : ''}</td><td>${nf(g.dpar, 2)}</td><td>${nf(g.cl, 3)}</td>
+      <td>${g.age != null ? nf(g.age, d) + ' ± ' + nf(g.age_se, d) : ''}</td><td>${nf(g.dpar, 2)}</td>${rcol ? `<td>${nf(g.R_um, 3)}</td>` : ''}<td>${nf(g.cl, 3)}</td>
       <td>${nf(g.rmr0, 3)}</td><td>${nf(g.rmr0D, 3)}</td><td>${nf(g.eCl, 3)}</td><td class="txt reason">${esc(g.reason || (g.bad ? 'flagged Bad? but included' : ''))}</td></tr>`;
     }).join('') + '</tbody>';
   $('tableHint').textContent = `${res.summary.n} in the age · ${res.grains.length - res.summary.n} removed · click a row to toggle`;
@@ -452,6 +473,21 @@ function drawHover(pt) {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   if (!pt) return;
   const same = last.points.filter((p) => p.gid === pt.gid);
+  const o = last.origin;
+  if (o && pt.rx !== undefined) {                  // radial plot: project the grain's age onto the arc
+    const W = canvas.width, H = canvas.height;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(224,122,46,0.95)'; ctx.lineWidth = 1.6; ctx.setLineDash([6, 4]);
+    ctx.beginPath(); ctx.moveTo(o.px * W, o.py * H); ctx.lineTo(pt.rx * W, pt.ry * H); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#E07A2E'; ctx.beginPath(); ctx.arc(pt.rx * W, pt.ry * H, 3.5, 0, 2 * Math.PI); ctx.fill();
+    const lab = `${(+pt.age).toFixed(+$('decimals').value)} Ma`;
+    ctx.font = '600 12px system-ui, sans-serif';
+    const tw = ctx.measureText(lab).width, lx = Math.min(pt.rx * W + 8, W - tw - 6), ly = pt.ry * H - 8;
+    ctx.fillStyle = 'rgba(255,255,255,0.92)'; ctx.fillRect(lx - 3, ly - 12, tw + 6, 16);
+    ctx.fillStyle = '#B85A12'; ctx.fillText(lab, lx, ly);
+    ctx.restore();
+  }
   ctx.strokeStyle = '#E07A2E'; ctx.lineWidth = 2;
   for (const p of same) {
     ctx.beginPath(); ctx.arc(p.px * canvas.width, p.py * canvas.height, 9, 0, 2 * Math.PI); ctx.stroke();
@@ -462,8 +498,17 @@ canvas.addEventListener('mousemove', (ev) => {
   $('stage').classList.toggle('hot', !!pt);
   drawHover(pt);
   if (!pt) { tip.hidden = true; $('readout').textContent = ''; return; }
-  const g = res.grains.find((x) => x.id === pt.gid); if (!g) return;
   const d = +$('decimals').value;
+  if (pt.tag === 'l') {
+    const L = (res.lengths || []).find((x) => x.key === pt.gid); if (!L) return;
+    tip.innerHTML = `<b>${esc(L.lid)}</b>${L.lreason ? ` <span class="out">${esc(L.lreason)}</span>` : ''}<br>length ${f(L.true, 2)} µm at ${f(L.cang, 1)}°<br>lc,mod ${f(L.lc, 2)} µm · Dpar ${f(L.ldpar, 2)} µm${L.lnote ? '<br>' + esc(L.lnote) : ''}<br><span class="hint">click to ${L.lreason ? 'add back' : 'remove'}</span>`;
+    tip.style.left = pt.x + 'px'; tip.style.top = pt.y + 'px';
+    tip.style.transform = pt.x > canvas.width * 0.7 ? 'translate(calc(-100% - 12px), -50%)' : '';
+    tip.hidden = false;
+    $('readout').textContent = `${L.lid}: ${f(L.true, 2)} µm`;
+    return;
+  }
+  const g = res.grains.find((x) => x.id === pt.gid); if (!g) return;
   tip.innerHTML = `<b>${esc(g.id)}</b>${g.incl ? '' : ' <span class="out">removed</span>'}<br>Age ${f(g.age, d)} ± ${f(g.age_se, d)} Ma<br>Ns ${g.ns} · [U] ${f(g.u, 2)} ppm · [eU] ${f(g.eU, 1)}<br>Dpar ${f(g.dpar, 2)} µm${g.eCl != null ? ` · eCl ${f(g.eCl, 3)}` : ''}${g.note ? '<br>' + esc(g.note) : ''}${g.reason ? '<br><i>' + esc(g.reason) + '</i>' : ''}<br><span class="hint">click to ${g.incl ? 'exclude' : 'include'}</span>`;
   tip.style.left = pt.x + 'px'; tip.style.top = pt.y + 'px';
   if (pt.x > canvas.width * 0.7) tip.style.transform = 'translate(calc(-100% - 12px), -50%)'; else tip.style.transform = '';
@@ -471,7 +516,12 @@ canvas.addEventListener('mousemove', (ev) => {
   $('readout').textContent = `${g.label}: ${f(g.age, d)} Ma`;
 });
 canvas.addEventListener('mouseleave', () => { tip.hidden = true; drawHover(null); });
-canvas.addEventListener('click', (ev) => { const pt = nearest(ev); if (pt) { tip.hidden = true; toggleGrain(pt.gid); } });
+canvas.addEventListener('click', (ev) => {
+  const pt = nearest(ev); if (!pt) return;
+  tip.hidden = true;
+  if (pt.tag === 'l') { if (!(res.lengths || []).find((x) => x.key === pt.gid && x.lreason === 'Bad? = Yes')) toggleLength(pt.gid); }
+  else toggleGrain(pt.gid);
+});
 
 // ------------------------------------------------------------------ exports
 function fileBase() { return ($('expname').value.trim() || $('expname').placeholder || 'ft-age').replace(/[^\w.\-]+/g, '_'); }
@@ -512,7 +562,7 @@ function rowsToCsv(rows) {
 }
 $('xPooled').addEventListener('click', () => busy(() => download(`${fileBase()}_pooled_row.csv`, rowsToCsv([JSON.parse(F.pooled_row(metaJSON()))]), 'text/csv', false)));
 $('xBatch').addEventListener('click', () => busy(() => {
-  const r = JSON.parse(F.batch(JSON.stringify(getCfg()), JSON.stringify(excl)));
+  const r = JSON.parse(F.batch(JSON.stringify({ ...getCfg(), lex_by_sheet: lexcl }), JSON.stringify(excl)));
   if (!r.n) throw new Error('No samples could be calculated. ' + r.errors.join('; '));
   download(`${(book.name || 'workbook').replace(/\.\w+$/, '')}_pooled_age_summary.csv`, r.csv, 'text/csv', false);
   if (r.errors.length) showError('Skipped: ' + r.errors.join('; '));

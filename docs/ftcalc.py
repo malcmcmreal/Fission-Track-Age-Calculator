@@ -24,7 +24,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib import gridspec as gs
 
-VERSION = "1.1"
+VERSION = "1.2"
 
 STATE = {"raw": {}, "sheets": [], "sheet": None, "grains": None, "lengths": None,
          "meta": {}, "res": None, "cfg": None}
@@ -38,7 +38,7 @@ DEFAULT_CFG = dict(R=7.17e-4, q=0.93, d=3.21, M=238.051, ld=1.55125e-10, lf=8.52
                    No=6.0221409e23, mineral="Apatite", uerr="2se", excluded=[],
                    etchant="5.5M HNO3", rmr0model="2007", eclmodel="2007", cap084=True,
                    pooled_err="poisson", ca_method="galbraith", xi_err=0.0,
-                   lbad_exclude=True, decimals=1, u_total=False)
+                   lbad_exclude=True, decimals=1, u_total=False, r_mode="fixed", cproj="auto", lexcluded=[])
 
 # ²³⁸U atoms per total-U mass: IsoplotR's absolute ζ uses M(U) × (1 + 238U/235U)/(238U/235U)
 U_NAT, U238_U235 = 238.02891, 137.818
@@ -181,6 +181,112 @@ def central_age_legacy(t, st, pooled):
           return math.exp(mu), math.sqrt(1 / denom) * math.exp(mu), 100 * si
     except Exception:
         return float("nan"), float("nan"), float("nan")
+
+
+def normal_mixtures(z, sz, k):
+    """Port of IsoplotR normal_mixtures() (Galbraith & Green 1990; Galbraith 2005): k-component mixture of
+    normal means for estimates z with standard errors sz, by EM on the log scale. Returns peaks, their SEs,
+    proportions, their SEs and the log-likelihood."""
+    z = np.asarray(z, float)
+    sz = np.asarray(sz, float)
+    xu, yu = 1 / sz, z / sz
+    n = len(yu)
+    beta = np.linspace(z.min(), z.max(), k) if k > 1 else np.array([np.median(z)])
+    pii = np.full(k, 1.0 / k)
+    lnorm = lambda y, mu: -0.5 * (y - mu) ** 2 - 0.5 * math.log(2 * math.pi)
+
+    def logL(lp):
+        a0 = lp.max(1)
+        return float(np.sum(a0 + np.log(np.exp(lp - a0[:, None]).sum(1))))
+    L = -np.inf
+    for _ in range(1000):
+        lp = np.log(pii)[None, :] + lnorm(yu[:, None], beta[None, :] * xu[:, None])
+        piu = np.exp(lp - lp.max(1)[:, None])
+        piu /= piu.sum(1)[:, None]
+        pii = piu.mean(0)
+        beta = (piu * (xu * yu)[:, None]).sum(0) / (piu * (xu ** 2)[:, None]).sum(0)
+        lp = np.log(pii)[None, :] + lnorm(yu[:, None], beta[None, :] * xu[:, None])
+        newL = logL(lp)
+        if np.isfinite(L) and ((newL - L) / newL) ** 2 < 1e-20:
+            L = newL
+            break
+        L = newL
+    aiu = xu[:, None] * (yu[:, None] - beta[None, :] * xu[:, None])
+    biu = -(1 - (yu[:, None] - beta[None, :] * xu[:, None]) ** 2) * (xu ** 2)[:, None]
+    # information matrix (IsoplotR get_peakfit_covmat), inverted as one block matrix
+    Cu = np.zeros((k, k))
+    for i in range(k):
+        for j in range(k):
+            Cu[i, j] = np.sum(piu[:, i] * piu[:, j] * aiu[:, i] * aiu[:, j] - (i == j) * biu[:, i] * piu[:, i])
+    if k > 1:
+        Au = np.zeros((k - 1, k - 1))
+        Bu = np.zeros((k - 1, k))
+        d = lambda i: piu[:, i] / pii[i] - piu[:, k - 1] / pii[k - 1]
+        for i in range(k - 1):
+            for j in range(k - 1):
+                Au[i, j] = np.sum(d(i) * d(j))
+            for j in range(k):
+                Bu[i, j] = np.sum(piu[:, j] * aiu[:, j] * (d(i) - (i == j) / pii[j] + (j == k - 1) / pii[k - 1]))
+        M = np.block([[Au, Bu], [Bu.T, Cu]])
+    else:
+        M = Cu
+    try:
+        E = np.linalg.inv(M)
+        se_beta = np.sqrt(np.abs(np.diag(E)[k - 1:2 * k - 1]))
+        if k > 1:
+            J = -np.ones((1, k - 1))
+            se_p = np.r_[np.sqrt(np.abs(np.diag(E)[:k - 1])), math.sqrt(abs((J @ E[:k - 1, :k - 1] @ J.T).item()))]
+        else:
+            se_p = np.zeros(1)
+    except np.linalg.LinAlgError:
+        se_beta, se_p = np.full(k, np.nan), np.full(k, np.nan)
+    order = np.argsort(beta)
+    return dict(peaks=beta[order], se=se_beta[order], props=pii[order], se_p=se_p[order], L=L,
+                membership=order.argsort()[piu.argmax(1)], k=k)
+
+
+def mixture_bic(z, sz, kmax=4):
+    """IsoplotR BIC_fit(): smallest k after which BIC stops improving."""
+    best, n = np.inf, len(z)
+    for k in range(1, kmax + 1):
+        try:
+            f = normal_mixtures(z, sz, k)
+        except Exception:
+            return max(k - 1, 1)
+        b = -2 * f["L"] + (2 * k - 1) * math.log(n)
+        if b < best:
+            best = b
+        else:
+            return k - 1
+    return kmax
+
+
+TRANSFORMS = {
+    "log": (np.log, np.exp, lambda t, s: s / t, "log"),
+    "sqrt": (np.sqrt, np.square, lambda t, s: s / (2 * np.sqrt(t)), "square root"),
+    "linear": (lambda t: t, lambda z: z, lambda t, s: s, "linear"),
+}
+
+
+def mixture_fit(t, st, k, trans="log"):
+    """Mixture of k ages fitted in the radial plot's transformed space; peaks returned as ages with 1σ."""
+    f, finv, sf, _ = TRANSFORMS[trans]
+    t = np.asarray(t, float)
+    st = np.asarray(st, float)
+    z, sz = f(t), sf(t, st)
+    if k == "auto":
+        k = mixture_bic(z, sz, 4)
+    k = int(max(1, min(k, len(t) // 2 or 1)))
+    m = normal_mixtures(z, sz, k)
+    ages = finv(m["peaks"])
+    if trans == "log":
+        age_se = ages * m["se"]
+    elif trans == "sqrt":
+        age_se = 2 * m["peaks"] * m["se"]
+    else:
+        age_se = m["se"]
+    m.update(ages=ages, age_se=age_se, trans=trans)
+    return m
 
 
 # --------------------------------------------------------------------------- reading
@@ -337,6 +443,79 @@ def ecl_from_rmr0(rmr0, model):
         return (np.log(1 - rmr0) + 1.834) / 2.107
 
 
+# Ketcham et al. (2007a, Am. Mineral. 92, 789–798) c-axis projection, Table 1: (lc,alr, s1, e0, e1)
+CPROJ = {
+    "C1999": dict(lcalr=13.090, s1=0.4221, e0=-10.880, e1=1.632,
+                  label="Carlson et al. (1999) data, 5.5 M HNO3 20 s 21 °C"),
+    "B2003a1": dict(lcalr=12.241, s1=0.4947, e0=-8.029, e1=1.470,
+                    label="Barbarand et al. (2003) analyst 1, 5.0 M HNO3 20 s 20 °C"),
+    "B2003a3": dict(lcalr=12.521, s1=0.4773, e0=-7.905, e1=1.457,
+                    label="Barbarand et al. (2003) analyst 3, 5.0 M HNO3 20 s 20 °C"),
+}
+
+
+def cproj_key(c):
+    k = c.get("cproj", "auto")
+    if k in CPROJ:
+        return k
+    return "B2003a1" if c.get("etchant") == "5M HNO3" else "C1999"
+
+
+def _model_r(lc, th, P):
+    """Length of the Ketcham (2007a) model curve for c-axis length lc at polar angle th (radians).
+    Ellipse with semi-axes lc and la = e1·lc + e0 (Eq. 1a) up to φalr = s0·exp(s1·lc) (Eq. 1b), then a straight
+    segment to the a-axis intercept Ia = la·sin²φalr (Eq. 2). s0 = (π/2)/exp(lc,alr·s1), so accelerated length
+    reduction starts at lc,alr (the paper prints π; its Fig. 5 contours only match π/2)."""
+    la = P["e1"] * lc + P["e0"]
+    if la <= 0:
+        return 0.0
+    ell = lambda t: 1.0 / math.sqrt((math.cos(t) / lc) ** 2 + (math.sin(t) / la) ** 2)
+    s0 = (math.pi / 2) / math.exp(P["lcalr"] * P["s1"])
+    phi = s0 * math.exp(P["s1"] * lc)
+    if phi >= math.pi / 2 or th <= phi:
+        return ell(th)
+    rp = ell(phi)
+    xp, yp = rp * math.cos(phi), rp * math.sin(phi)
+    ia = la * math.sin(phi) ** 2
+    return ia / (math.sin(th) + math.cos(th) * (ia - yp) / xp)
+
+
+def caxis_project(lengths, angles_deg, key="C1999"):
+    """c-axis projected length lc,mod for each track: the lc whose model curve passes through (l, φ)."""
+    P = CPROJ[key]
+    out = np.full(len(lengths), np.nan)
+    lo0 = -P["e0"] / P["e1"] + 1e-6
+    for i, (l, a) in enumerate(zip(lengths, angles_deg)):
+        if not (np.isfinite(l) and np.isfinite(a)) or l <= 0:
+            continue
+        a = abs(float(a)) % 180.0
+        th = math.radians(180.0 - a if a > 90 else a)
+        lo, hi = lo0, 30.0
+        if _model_r(lo, th, P) >= l:
+            out[i] = lo
+            continue
+        if _model_r(hi, th, P) < l:
+            continue
+        for _ in range(80):
+            m = 0.5 * (lo + hi)
+            if _model_r(m, th, P) < l:
+                lo = m
+            else:
+                hi = m
+        out[i] = 0.5 * (lo + hi)
+    return out
+
+
+def l0_from_dpar(dpar, etchant, projected=False):
+    """Initial (unannealed) mean track length from Dpar, 5.5 M HNO3 calibration (Carlson et al. 1999; the
+    coefficients used by HeFTy/pyFTracks): l0 = 15.63 + 0.283·Dpar, lc0 = 16.10 + 0.205·Dpar (µm).
+    5.0 M Dpar is converted first with 0.9231·Dpar + 0.2515."""
+    d = np.asarray(dpar, float)
+    if etchant == "5M HNO3":
+        d = 0.9231 * d + 0.2515
+    return 16.10 + 0.205 * d if projected else 15.63 + 0.283 * d
+
+
 def _reasons(g):
     reason = pd.Series("", index=g.index, dtype=object)
     ustr = g["u_raw"].str.lower()
@@ -355,8 +534,24 @@ def compute(cfg_json):
     STATE["cfg"] = c
     g = STATE["grains"].copy()
     L = STATE["lengths"].copy()
-    xi = xi_factor(c)
     ld = c["ld"]
+    dpar_mean_all = g["dpar"].mean()
+    r_note = f"fixed R = {c['R'] * 1e4:.3f} µm"
+    if c.get("r_mode") in ("dpar_grain", "dpar_mean") and np.isfinite(dpar_mean_all):
+        if c["r_mode"] == "dpar_grain":
+            dp = g["dpar"].fillna(dpar_mean_all)
+        else:
+            dp = pd.Series(dpar_mean_all, index=g.index)
+        R_cm = l0_from_dpar(dp, c["etchant"]) / 2 * 1e-4          # R = l0/2
+        xis = np.array([xi_factor(dict(c, R=r)) for r in R_cm])
+        r_note = (f"R = l0/2 from Dpar ({'each grain' if c['r_mode'] == 'dpar_grain' else 'sample mean'}); "
+                  f"mean R = {np.mean(R_cm) * 1e4:.3f} µm")
+    else:
+        R_cm = pd.Series(c["R"], index=g.index)
+        xis = np.full(len(g), xi_factor(c))
+    g["R_um"] = np.asarray(R_cm) * 1e4
+    g["xi"] = xis
+    xi = float(np.mean(xis))
     efac = 0.5 if c["uerr"] == "2se" else 1.0
 
     reason = _reasons(g)
@@ -373,8 +568,8 @@ def compute(cfg_json):
         ri = g["u"] / (g["area"] * g["sU"] ** 2)     # EDM-equivalent ρi (Vermeesch 2017; IsoplotR)
         Ni = (g["u"] / g["sU"]) ** 2                # EDM-equivalent induced count
         zero = g["ns"] == 0
-        t_pos = np.log(1 + xi * ld * g["ps"] / g["u"]) / ld * 1e-6
-        t_zero = np.log(1 + xi * ld * ri * 0.5 / (Ni + 0.5)) / ld * 1e-6
+        t_pos = np.log(1 + g["xi"] * ld * g["ps"] / g["u"]) / ld * 1e-6
+        t_zero = np.log(1 + g["xi"] * ld * ri * 0.5 / (Ni + 0.5)) / ld * 1e-6
         g["age"] = np.where(zero, t_zero, t_pos)
         g["age_se"] = np.where(zero, g["age"] * np.sqrt(1 / 0.5 + 1 / (Ni + 0.5)),
                                g["age"] * np.sqrt(1 / g["ns"] + (g["sU"] / g["u"]) ** 2))
@@ -390,13 +585,14 @@ def compute(cfg_json):
 
     k = g[g["incl"]]
     n = len(k)
-    S = dict(n=n, xi=xi, zeta_isoplotr=200 * xi, n_total=len(g))
+    S = dict(n=n, xi=xi, zeta_isoplotr=200 * xi, n_total=len(g), r_note=r_note,
+             R_mean=float(k["R_um"].mean()) if n else float(g["R_um"].mean()), r_mode=c.get("r_mode", "fixed"))
     rel_xi = c["xi_err"] / 100.0
     if n:
         ns_tot = k["ns"].sum()
-        UA = (k["u"] * k["area"]).sum()
-        pooled = np.log(1 + xi * ld * ns_tot / UA) / ld * 1e-6
-        rel = math.sqrt((1 / ns_tot if ns_tot > 0 else np.nan) + ((k["area"] * k["sU"]) ** 2).sum() / UA ** 2)
+        UA = (k["u"] * k["area"] / k["xi"]).sum()                 # Σ U·A/ξ (ξ may vary by grain with R from Dpar)
+        pooled = np.log(1 + ld * ns_tot / UA) / ld * 1e-6
+        rel = math.sqrt((1 / ns_tot if ns_tot > 0 else np.nan) + ((k["area"] * k["sU"] / k["xi"]) ** 2).sum() / UA ** 2)
         pooled_poisson = pooled * math.sqrt(rel ** 2 + rel_xi ** 2)
         # legacy: weighted scatter of single-grain ages (final_age in the original sheet)
         f = 1 / (np.sqrt(2 * np.pi) * k["age_se"] / k["age"])
@@ -425,27 +621,50 @@ def compute(cfg_json):
                  cl_mean=k["cl"].mean(), cl_sd=k["cl"].std(ddof=0),
                  eCl_mean=k["eCl"].mean(), eCl_sd=k["eCl"].std(ddof=0),
                  nzero=int((k["ns"] == 0).sum()))
-    # lengths
-    Lk = L[L["true"].notna()]
+    # lengths: every measured track gets a unique key; removed ones are kept (Lrm) for plotting
+    L = L.copy()
+    L["key"] = ["L%d" % i for i in range(len(L))]
+    La = L[L["true"].notna()].copy()
+    La["lreason"] = ""
     if c["lbad_exclude"]:
-        Lk = Lk[~Lk["lbad"]]
+        La.loc[La["lbad"], "lreason"] = "Bad? = Yes"
+    lex = set(map(str, c.get("lexcluded", [])))
+    La.loc[(La["lreason"] == "") & La["key"].isin(lex), "lreason"] = "User removed"
+    if len(La):
+        La["lc"] = caxis_project(La["true"].values, La["cang"].values, cproj_key(c))
+        La["rmr0D"] = rmr0_from_dpar(La["ldpar"], c["etchant"], c["rmr0model"], c["cap084"])
+    Lrm = La[La["lreason"] != ""]
+    Lk = La[La["lreason"] == ""]
+    S["l_user_removed"] = int((La["lreason"] == "User removed").sum())
     if len(Lk):
         Lk = Lk.copy()
-        Lk["rmr0D"] = rmr0_from_dpar(Lk["ldpar"], c["etchant"], c["rmr0model"], c["cap084"])
+        ck = cproj_key(c)
+        lcv = Lk["lc"].dropna()
+        ldp = Lk["ldpar"].dropna()
+        dref = ldp.mean() if len(ldp) else g["dpar"].mean()
+        S.update(cproj=ck, cproj_label=CPROJ[ck]["label"], lc_n=len(lcv),
+                 lc_mean=lcv.mean() if len(lcv) else np.nan,
+                 lc_sd=lcv.std(ddof=1) if len(lcv) > 1 else np.nan,
+                 lc_se=lcv.std(ddof=1) / math.sqrt(len(lcv)) if len(lcv) > 1 else np.nan,
+                 lc0=float(l0_from_dpar(dref, c["etchant"], projected=True)) if np.isfinite(dref) else np.nan,
+                 lc_hist=np.histogram(lcv.clip(0, 19.999), bins=np.arange(0, 21, 1.0))[0].tolist())
         edges = np.arange(0, 21, 1.0)
         counts, _ = np.histogram(Lk["true"].clip(0, 19.999), bins=edges)
         S.update(l_n=len(Lk), mtl=Lk["true"].mean(), mtl_sd=Lk["true"].std(ddof=1) if len(Lk) > 1 else np.nan,
                  mtl_se=Lk["true"].std(ddof=1) / math.sqrt(len(Lk)) if len(Lk) > 1 else np.nan,
                  l_dpar_mean=Lk["ldpar"].mean(), l_rmr0D_mean=Lk["rmr0D"].mean(),
                  l_rmr0D_sd=Lk["rmr0D"].std(ddof=1) if len(Lk) > 1 else np.nan,
-                 l_hist=counts.tolist(), l_excluded=int(L["true"].notna().sum() - len(Lk)))
+                 l_hist=counts.tolist(), l_excluded=int(len(La) - len(Lk)))
     else:
         S.update(l_n=0)
-    STATE["res"] = dict(g=g, L=Lk, S=S, c=c)
+    STATE["res"] = dict(g=g, L=Lk, Lrm=Lrm, S=S, c=c)
     cols = ["id", "label", "incl", "reason", "bad", "note", "ns", "area", "ps", "u", "sU", "th", "sTh",
-            "eU", "eU_se", "age", "age_se", "dpar", "dpar_sd", "cl", "rmr0", "rmr0D", "eCl"]
+            "eU", "eU_se", "age", "age_se", "dpar", "dpar_sd", "cl", "rmr0", "rmr0D", "eCl", "R_um"]
     rows = g[cols].replace({np.nan: None}).to_dict(orient="records")
-    return _j(dict(summary=S, grains=rows))
+    lrows = []
+    if len(La):
+        lrows = La[["key", "lid", "true", "cang", "lc", "ldpar", "lnote", "lreason"]].replace({np.nan: None}).to_dict(orient="records")
+    return _j(dict(summary=S, grains=rows, lengths=lrows))
 
 
 # --------------------------------------------------------------------------- plotting
@@ -644,36 +863,56 @@ def _nice_ticks(lo, hi, nmax=7):
     return [float(f"{v:.2g}") for v in lin]
 
 
+PEAK_COLORS = ["#d62728", "#1f77b4", "#2ca02c", "#9467bd"]
+
+
 def _plot_radial(fig, R, p, pts):
-    """Galbraith radial plot of the included grains (excluded shown as grey × if asked)."""
+    """Galbraith radial plot (log, square-root or linear transformation) with optional mixture-model peaks."""
     g, S = R["g"], R["S"]
     ax = fig.add_subplot(111)
-    z0 = math.log(S["central"])
-    show = g[g["incl"] | (p.get("show_excl", True) & np.isfinite(g["age"]) & (g["age"] > 0))].copy()
-    show["x"] = 1 / (show["age_se"] / show["age"])
-    show["y"] = (np.log(show["age"]) - z0) * show["x"]
+    trans = p.get("rtrans", "log")
+    f, finv, sf, tname = TRANSFORMS[trans]
+    z0 = float(f(S["central"]))
+    ok = np.isfinite(g["age"]) & (g["age"] > 0)
+    show = g[ok & (g["incl"] | bool(p.get("show_excl", True)))].copy()
+    show["x"] = 1 / sf(show["age"], show["age_se"])
+    show["y"] = (f(show["age"]) - z0) * show["x"]
     k = show[show["incl"]]
     e = show[~show["incl"]]
+    fit = None
+    nmix = p.get("mix", "0")
+    if nmix not in ("0", 0, None, "") and len(k) >= 4:
+        try:
+            fit = mixture_fit(k["age"].values, k["age_se"].values, "auto" if nmix == "auto" else int(nmix), trans)
+        except Exception:
+            fit = None
     xmax = show["x"].max() * 1.05
     ax.axhspan(-2, 2, color=p.get("band_color", "cornflowerblue"), alpha=0.18, zorder=0, lw=0)
     ax.axhline(0, color="k", lw=0.8, ls="--", zorder=1)
-    col = VARS.get(p.get("cvar1", "eU"), (None,))[0]
-    if col and k[col].notna().any():
-        cmap = plt.get_cmap(p.get("cmap", "coolwarm")).copy()
-        cmap.set_bad("yellow")
-        sc = ax.scatter(k["x"], k["y"], c=k[col].astype(float), cmap=cmap, norm=_norm_for(k[col], p.get("midnorm", True)),
-                        plotnonfinite=True, s=p.get("msize", 120) * 0.5, edgecolor="k", linewidth=0.6, zorder=3)
-        cb = _cbar(fig.colorbar(sc, ax=ax, pad=0.1, fraction=0.04), k[col], p.get("midnorm", True))
-        cb.set_label(VARS[p.get("cvar1", "eU")][2])
+    ms = p.get("msize", 120) * 0.5
+    if fit is not None and p.get("mix_color", True):
+        cols = [PEAK_COLORS[i % 4] for i in fit["membership"]]
+        ax.scatter(k["x"], k["y"], c=cols, s=ms, edgecolor="k", linewidth=0.6, zorder=3)
     else:
-        ax.scatter(k["x"], k["y"], facecolor="white", edgecolor="k", s=p.get("msize", 120) * 0.5, zorder=3)
+        col = VARS.get(p.get("cvar1", "eU"), (None,))[0]
+        if col and k[col].notna().any():
+            cmap = plt.get_cmap(p.get("cmap", "coolwarm")).copy()
+            cmap.set_bad("yellow")
+            sc = ax.scatter(k["x"], k["y"], c=k[col].astype(float), cmap=cmap, norm=_norm_for(k[col], p.get("midnorm", True)),
+                            plotnonfinite=True, s=ms, edgecolor="k", linewidth=0.6, zorder=3)
+            cb = _cbar(fig.colorbar(sc, ax=ax, pad=0.1, fraction=0.04), k[col], p.get("midnorm", True))
+            cb.set_label(VARS[p.get("cvar1", "eU")][2])
+        else:
+            ax.scatter(k["x"], k["y"], facecolor="white", edgecolor="k", s=ms, zorder=3)
     if len(e):
-        ax.scatter(e["x"], e["y"], marker="x", color="0.6", s=40, zorder=2, label="excluded")
+        ax.scatter(e["x"], e["y"], marker="x", color="0.6", s=40, zorder=2, label="removed")
     if p.get("labels", False):
         for r in show.itertuples():
             ax.annotate(r.label, (r.x, r.y), xytext=(4, 3), textcoords="offset points", fontsize=max(p.get("font", 10) - 3, 5))
     ymax = max(2.5, np.nanmax(np.abs(show["y"]))) * 1.15
     tmin, tmax = show["age"].min(), show["age"].max()
+    if fit is not None:
+        tmin, tmax = min(tmin, fit["ages"].min()), max(tmax, fit["ages"].max())
     ax.set_xlim(0, xmax * 1.28)
     ax.set_ylim(-ymax, ymax)
     fig.canvas.draw()
@@ -685,44 +924,58 @@ def _plot_radial(fig, R, p, pts):
         rho = xmax * 1.06 * sx
 
         def onarc(t):
-            m = math.log(t) - z0
+            m = float(f(t)) - z0
             kk = rho / math.hypot(sx, sy * m)
             return kk, kk * m
         ys = [onarc(t)[1] for t in (tmin, tmax)]
         need = max(ymax, max(abs(v) for v in ys) * 1.12)
         ax.set_ylim(-need, need)
-    ticks = _nice_ticks(tmin, tmax) or [tmin, tmax]
-    ticks = sorted(set(ticks + ([S["central"]] if p.get("arc_central", False) else [])))
-    arc = np.exp(np.linspace(math.log(tmin), math.log(tmax), 100))
+    ticks = _nice_ticks(tmin, tmax) if trans == "log" else [float(v) for v in matplotlib.ticker.MaxNLocator(6).tick_values(tmin, tmax) if tmin <= v <= tmax]
+    ticks = ticks or [tmin, tmax]
+    arc = finv(np.linspace(float(f(tmin)), float(f(tmax)), 120))
     xy = np.array([onarc(t) for t in arc])
     ax.plot(xy[:, 0], xy[:, 1], color="k", lw=0.9, clip_on=False)[0].set_in_layout(False)
     for i, t in enumerate(ticks):
         x1_, y1_ = onarc(t)
         ax.plot([x1_, x1_ * 1.025], [y1_, y1_ * 1.025], color="k", lw=0.9, clip_on=False)[0].set_in_layout(False)
-        lab = f"{t:g}" + (" Ma" if i == len(ticks) - 1 else "")
-        ax.annotate(lab, (x1_ * 1.03, y1_ * 1.03), ha="left", va="center", fontsize=p.get("font", 10) - 1,
-                    annotation_clip=False).set_in_layout(False)
+        ax.annotate(f"{t:g}" + (" Ma" if i == len(ticks) - 1 else ""), (x1_ * 1.03, y1_ * 1.03), ha="left", va="center",
+                    fontsize=p.get("font", 10) - 1, annotation_clip=False).set_in_layout(False)
     xc, yc = onarc(S["central"])
     ax.plot([0, xc], [0, yc], color="k", lw=0.8, ls=":")
+    d = p.get("decimals", 1)
+    if fit is not None:
+        for i, (ta, ts, pr) in enumerate(zip(fit["ages"], fit["age_se"], fit["props"])):
+            xp_, yp_ = onarc(ta)
+            ax.plot([0, xp_], [0, yp_], color=PEAK_COLORS[i % 4], lw=1.6, zorder=4,
+                    label=f"Peak {i + 1}: {ta:.{d}f} ± {ts:.{d}f} Ma ({100 * pr:.0f}%)")
+        ax.legend(loc="lower left", fontsize=p.get("font", 10) - 1, framealpha=0.9,
+                  title=f"{fit['k']}-component mixture ({tname})" + (" – BIC" if nmix == "auto" else ""),
+                  title_fontsize=p.get("font", 10) - 1)
+    elif len(e) and p.get("legend", True):
+        ax.legend(loc="lower left", fontsize=p.get("font", 10) - 1)
     ax.set_yticks([-2, 0, 2])
     ax.set_ylabel("standardised estimate")
-    ax.set_xlabel("precision (t/σ)")
-    sec = ax.secondary_xaxis("top", functions=(lambda v: 100 / np.maximum(v, 1e-9), lambda v: 100 / np.maximum(v, 1e-9)))
-    rel = [r for r in (100, 50, 30, 20, 15, 10, 7, 5, 3, 2) if 100 / r <= xmax * 1.25]
-    sec.set_xticks(rel)
-    sec.set_xlabel("relative error (%)")
-    for sp in ("right",):
-        ax.spines[sp].set_visible(False)
-    d = p.get("decimals", 1)
+    ax.set_xlabel({"log": "precision (t/σ)", "sqrt": "precision (2√t/σ)", "linear": "precision (1/σ, Ma⁻¹)"}[trans])
+    if trans == "log":
+        sec = ax.secondary_xaxis("top", functions=(lambda v: 100 / np.maximum(v, 1e-9), lambda v: 100 / np.maximum(v, 1e-9)))
+        sec.set_xticks([r for r in (100, 50, 30, 20, 15, 10, 7, 5, 3, 2) if 100 / r <= xmax * 1.25])
+        sec.set_xlabel("relative error (%)")
+    ax.spines["right"].set_visible(False)
     txt = (f"Central age = {S['central']:.{d}f} ± {S['central_se']:.{d}f} Ma (1σ)\n"
            f"dispersion = {S['disp']:.1f}%   n = {S['n']}\n"
-           f"χ² = {S['chi2']:.1f},  p(χ²) = {S['p']:.1f}%")
+           f"χ² = {S['chi2']:.1f},  p(χ²) = {S['p']:.1f}%" + ("" if trans == "log" else f"\n{tname} transformation"))
     if p.get("textbox", True):
         ax.text(0.02, 0.98, txt, transform=ax.transAxes, ha="left", va="top", fontsize=p.get("font", 10),
                 bbox=dict(facecolor="white", edgecolor="0.8", alpha=0.85))
     ax.set_title(p.get("title") or f"{STATE['meta'].get('Sample') or STATE['sheet']} radial plot")
     for r in show.itertuples():
-        pts.append(dict(ax=ax, x=r.x, y=r.y, gid=r.id, tag="r"))
+        ex, ey = onarc(r.age)
+        pts.append(dict(ax=ax, x=r.x, y=r.y, gid=r.id, tag="r", ray=(ex, ey), age=float(r.age)))
+    pts.append(dict(ax=ax, x=0.0, y=0.0, gid=None, tag="origin"))
+    if fit is not None:
+        STATE["mix"] = {kk: (v.tolist() if isinstance(v, np.ndarray) else v) for kk, v in fit.items()}
+    else:
+        STATE["mix"] = None
 
 
 def _plot_kde(fig, R, p, pts):
@@ -833,6 +1086,91 @@ def _plot_scatter(fig, R, p, pts):
         pts.append(dict(ax=ax, x=getattr(r, xc), y=getattr(r, yc), gid=r.id, tag="s"))
 
 
+LVARS = {"ldpar": ("Dpar (µm)", "ldpar"), "cang": ("Angle to c-axis (°)", "cang"), "rmr0D": ("rmr0 from Dpar", "rmr0D"),
+         "zdepth": ("z-depth (µm)", "zdepth"), "lc": ("lc,mod (µm)", "lc"), "true": ("Track length (µm)", "true")}
+
+
+def _len_hist(fig, ax, vals, p, color, title, xlabel, stats_txt, mean, sd, cvals=None):
+    """Track-length histogram in the lab's style (KA6408 figure): stepped grey bars with a dark outline, dashed
+    mean line, count (left) and relative frequency (right), left-aligned sample title. Optional KDE (orange)
+    and bins coloured by the mean of a track variable."""
+    bw = float(p.get("lbin") or 1)
+    v = np.asarray(vals, float)
+    keep = np.isfinite(v)
+    cv = None if cvals is None else np.asarray(cvals, float)[keep]
+    v = v[keep]
+    n = len(v)
+    lo = min(2.0, math.floor(v.min())) if n else 2.0
+    hi = max(17.0, math.ceil(v.max()) + 1) if n else 17.0
+    edges = np.arange(0, hi + bw, bw)
+    counts, _ = np.histogram(v, bins=edges)
+    lvar = p.get("lcvar", "none")
+    if lvar in LVARS and cv is not None and np.isfinite(cv).any():
+        idx = np.clip(np.digitize(v, edges) - 1, 0, len(edges) - 2)
+        means = np.array([np.nanmean(cv[idx == i]) if np.any((idx == i) & np.isfinite(cv)) else np.nan
+                          for i in range(len(edges) - 1)])
+        cmap = plt.get_cmap(p.get("lcmap", "viridis")).copy()
+        cmap.set_bad("0.83")
+        fin = cv[np.isfinite(cv)]
+        norm = matplotlib.colors.Normalize(fin.min(), fin.max() if fin.max() > fin.min() else fin.min() + 1e-9)
+        ax.bar(edges[:-1], counts, width=bw, align="edge", color=cmap(norm(np.ma.masked_invalid(means))), lw=0, zorder=1)
+        sm = matplotlib.cm.ScalarMappable(norm=norm, cmap=cmap)
+        fig.colorbar(sm, ax=ax, pad=0.13, fraction=0.06).set_label(f"mean {LVARS[lvar][0]} per bin")
+    else:
+        ax.bar(edges[:-1], counts, width=bw, align="edge", color=color, lw=0, zorder=1)
+    ax.stairs(counts, edges, color="0.2", lw=1.5, zorder=2)          # outline only, as in the lab figure
+    top = max(counts.max() if n else 1, 1)
+    if p.get("lkde", True) and n > 2:
+        h = float(p.get("lkde_bw") or 0) or 1.06 * max(np.std(v, ddof=1), 1e-3) * n ** -0.2   # Silverman
+        xs = np.linspace(max(v.min() - 3 * h, 0), v.max() + 3 * h, 400)
+        kd = np.exp(-0.5 * ((xs[:, None] - v[None, :]) / h) ** 2).sum(1) / (h * math.sqrt(2 * math.pi)) * bw
+        ax.plot(xs, kd, color=p.get("kde_color", "#be5103"), lw=3, zorder=3, solid_capstyle="round")
+        top = max(top, kd.max())
+    ax.axvline(mean, color="0.3", lw=1.8, ls="--", zorder=4)
+    if p.get("lsd_band", False):
+        ax.axvspan(mean - sd, mean + sd, color="0.5", alpha=0.12, zorder=0)
+    ymax = 10 * math.ceil(top * 1.45 / 10) if top > 6 else math.ceil(top * 1.45)
+    ax.set_ylim(0, ymax)
+    ax.set_xlim(lo, hi)
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel("Count")
+    ax2 = ax.twinx()
+    ax2.set_ylim(0, ymax / n if n else 1)
+    ax2.set_ylabel("Relative Frequency")
+    ax2.tick_params(labelsize=max(p.get("font", 10) - 2, 6))
+    ax.text(0.015, 0.985, stats_txt, transform=ax.transAxes, ha="left", va="top", zorder=5)
+    ax.set_title(title, loc="left")
+
+
+def _len_angle(fig, ax, L, ycol, p, ylabel, title, flat=None, pts=None):
+    pts = [] if pts is None else pts
+    lvar = p.get("lcvar", "none")
+    key = LVARS[lvar][1] if lvar in LVARS and lvar != "cang" else "ldpar"
+    lab = LVARS[lvar][0] if lvar in LVARS and lvar != "cang" else "Dpar (µm)"
+    cv = L[key].astype(float) if key in L else pd.Series(np.nan, index=L.index)
+    sc = ax.scatter(L["cang"], L[ycol], c=cv if cv.notna().any() else "0.5",
+                    cmap=p.get("lcmap", "viridis") if lvar in LVARS else p.get("cmap", "coolwarm"),
+                    s=30, edgecolor="k", lw=0.4)
+    if cv.notna().any():
+        fig.colorbar(sc, ax=ax).set_label(lab)
+    if flat is not None and np.isfinite(flat):
+        ax.axhline(flat, color="#BE5103", lw=1.2, ls="--")
+    Lrm = STATE["res"].get("Lrm")
+    if p.get("show_excl", True) and Lrm is not None and len(Lrm):
+        ok = Lrm[ycol].notna() & Lrm["cang"].notna()
+        ax.scatter(Lrm.loc[ok, "cang"], Lrm.loc[ok, ycol], marker="x", color="0.55", s=30, label="removed")
+        ax.legend(loc="lower left", fontsize=max(p.get("font", 10) - 2, 6))
+        for r in Lrm[ok].itertuples():
+            pts.append(dict(ax=ax, x=r.cang, y=getattr(r, ycol), gid=r.key, tag="l"))
+    for r in L[L[ycol].notna() & L["cang"].notna()].itertuples():
+        pts.append(dict(ax=ax, x=r.cang, y=getattr(r, ycol), gid=r.key, tag="l"))
+    ax.set_xlim(0, 90)
+    ax.set_ylim(0, 20)
+    ax.set_xlabel("Angle to c-axis (°)")
+    ax.set_ylabel(ylabel)
+    ax.set_title(title)
+
+
 def _plot_lengths(fig, R, p, pts):
     L, S = R["L"], R["S"]
     if not S.get("l_n"):
@@ -840,36 +1178,37 @@ def _plot_lengths(fig, R, p, pts):
         ax.text(0.5, 0.5, "No track-length data in this sheet", ha="center", va="center", transform=ax.transAxes)
         ax.axis("off")
         return
-    two = p.get("lpanel", "both") == "both" and L["cang"].notna().any()
-    ax = fig.add_subplot(1, 2 if two else 1, 1)
-    bw = float(p.get("lbin") or 1)
-    ax.hist(L["true"], bins=np.arange(0, 20 + bw, bw), color=p.get("lcolor", "#9aa7b8"), edgecolor="k", lw=0.6)
-    m, s = S["mtl"], S["mtl_sd"]
-    ax.axvline(m, color="#BE5103", lw=1.5)
-    ax.axvspan(m - s, m + s, color="#BE5103", alpha=0.12)
-    ax.set_xlim(0, 20)
-    ax.set_xlabel("Track length (µm)")
-    ax.set_ylabel("Count")
-    ax.text(0.02, 0.98, f"MTL = {m:.2f} ± {S['mtl_se']:.2f} µm (SE)\nSD = {s:.2f} µm\nn = {S['l_n']}"
-            + (f"\nDpar = {S['l_dpar_mean']:.2f} µm" if np.isfinite(S.get('l_dpar_mean', np.nan)) else ""),
-            transform=ax.transAxes, ha="left", va="top", style="italic")
-    ax.set_title(p.get("title") or f"{STATE['meta'].get('Sample') or STATE['sheet']} confined track lengths")
-    if two:
-        ax2 = fig.add_subplot(1, 2, 2)
-        cv = L["ldpar"].astype(float)
-        sc = ax2.scatter(L["cang"], L["true"], c=cv if cv.notna().any() else "0.5", cmap=p.get("cmap", "coolwarm"),
-                         s=30, edgecolor="k", lw=0.4)
-        if cv.notna().any():
-            fig.colorbar(sc, ax=ax2).set_label("Dpar (µm)")
-        ax2.set_xlim(0, 90)
-        ax2.set_ylim(0, 20)
-        ax2.set_xlabel("Angle to c-axis (°)")
-        ax2.set_ylabel("Track length (µm)")
-        ax2.set_title("Length vs angle to c-axis")
+    name = p.get("title") or STATE["meta"].get("Sample") or STATE["sheet"]
+    angle = p.get("lpanel", "both") == "both" and L["cang"].notna().any()
+    proj = p.get("lproj", True) and S.get("lc_n", 0) > 0
+    if S.get("l_user_removed"):
+        fig.suptitle(f"{S['l_user_removed']} track length(s) removed by hand", fontsize=p.get("font", 10) - 1, color="0.4")
+    rows, cols = (2 if proj else 1), (2 if angle else 1)
+    ld = int(p.get("ldec", 1))
+    dtxt = (f"\nDpar = {S['l_dpar_mean']:.2f} µm" if p.get("ldpar_txt", False) and np.isfinite(S.get("l_dpar_mean", np.nan)) else "")
+    ax = fig.add_subplot(rows, cols, 1)
+    lv = LVARS.get(p.get("lcvar", "none"), (None, None))[1]
+    _len_hist(fig, ax, L["true"], p, p.get("lcolor", "#d3d3d3"), name, "Track Length (µm)",
+              f"MTL = {S['mtl']:.{ld}f}±{S['mtl_se']:.{ld}f} µm\nSD = {S['mtl_sd']:.{ld}f} µm\nN = {S['l_n']}" + dtxt,
+              S["mtl"], S["mtl_sd"], cvals=L[lv] if lv in L else None)
+    if angle:
+        _len_angle(fig, fig.add_subplot(rows, cols, 2), L, "true", p, "Track length (µm)", "Length vs angle to c-axis", pts=pts)
+    if proj:
+        ax = fig.add_subplot(rows, cols, cols + 1)
+        l0t = f"\nlc0 (Dpar) = {S['lc0']:.1f} µm" if p.get("ldpar_txt", False) and np.isfinite(S.get("lc0", np.nan)) else ""
+        _len_hist(fig, ax, L["lc"], p, p.get("lccolor", "#d3d3d3"), f"{name} c-axis projected",
+                  "c-axis Projected Length (µm)",
+                  f"MTLc = {S['lc_mean']:.{ld}f}±{S['lc_se']:.{ld}f} µm\nSD = {S['lc_sd']:.{ld}f} µm\nN = {S['lc_n']}" + l0t,
+                  S["lc_mean"], S["lc_sd"], cvals=L[lv] if lv in L else None)
+        ax.text(0.985, 0.985, f"Ketcham et al. (2007a)\n{S['cproj_label'].split(',')[0]}", transform=ax.transAxes,
+                ha="right", va="top", fontsize=max(p.get("font", 10) - 3, 6), color="0.4", zorder=5)
+        if angle:
+            _len_angle(fig, fig.add_subplot(rows, cols, cols + 2), L, "lc", p, "lc,mod (µm)",
+                       "Projected length vs angle (should be flat)", flat=S["lc_mean"], pts=pts)
 
 
 PLOTS = dict(summary=_plot_summary, radial=_plot_radial, kde=_plot_kde, scatter=_plot_scatter, lengths=_plot_lengths)
-DEFAULT_SIZE = dict(summary=(15, 13), radial=(8, 6.5), kde=(8, 5), scatter=(8, 6), lengths=(10, 4.5))
+DEFAULT_SIZE = dict(summary=(15, 13), radial=(8, 6.5), kde=(8, 5), scatter=(8, 6), lengths=(10, 8))
 
 
 def _figure(p):
@@ -883,6 +1222,13 @@ def _figure(p):
     h = float(p.get("height") or h)
     if kind == "summary" and p.get("layout", "4") == "2" and not p.get("height"):
         h = h / 2
+    if kind == "lengths":
+        two_rows = p.get("lproj", True) and R["S"].get("lc_n", 0) > 0
+        two_cols = p.get("lpanel", "both") == "both"
+        if not p.get("width"):
+            w = 10 if two_cols else 4.6 + (1.2 if p.get("lcvar", "none") != "none" else 0)
+        if not p.get("height"):
+            h = (8 if two_rows else 4) if two_cols else (7.6 if two_rows else 3.8)
     fig = plt.figure(figsize=(w, h), layout="constrained")
     pts = []
     PLOTS[kind](fig, R, p, pts)
@@ -891,22 +1237,32 @@ def _figure(p):
 
 def render(plot_json, dpi=80):
     p = json.loads(plot_json)
+    STATE["mix"] = None
     fig, pts = _figure(p)
     fig.set_dpi(dpi)
     fig.canvas.draw()
     W, H = fig.canvas.get_width_height()
-    out = []
+    out, origin = [], None
     for q in pts:
         try:
             X, Y = q["ax"].transData.transform((float(q["x"]), float(q["y"])))
         except Exception:
             continue
-        if np.isfinite(X) and np.isfinite(Y):
-            out.append(dict(gid=q["gid"], px=X / W, py=1 - Y / H, tag=q["tag"]))
+        if not (np.isfinite(X) and np.isfinite(Y)):
+            continue
+        if q["tag"] == "origin":
+            origin = dict(px=X / W, py=1 - Y / H)
+            continue
+        d = dict(gid=q["gid"], px=X / W, py=1 - Y / H, tag=q["tag"])
+        if "ray" in q:
+            RX, RY = q["ax"].transData.transform(q["ray"])
+            d.update(rx=RX / W, ry=1 - RY / H, age=q["age"])
+        out.append(d)
     buf = io.BytesIO()
     fig.savefig(buf, format="png", dpi=dpi)
     plt.close(fig)
-    return _j(dict(data=base64.b64encode(buf.getvalue()).decode(), w=W, h=H, points=out))
+    mix = STATE.get("mix") if p.get("kind") == "radial" else None
+    return _j(dict(data=base64.b64encode(buf.getvalue()).decode(), w=W, h=H, points=out, origin=origin, mix=mix))
 
 
 def export_figure(plot_json, fmt="pdf", dpi=600):
@@ -968,7 +1324,7 @@ def lengths_csv():
     if not len(L):
         return ""
     return pd.DataFrame({"length_no": L["lid"], "true_length": L["true"], "C_angle": L["cang"],
-                         "dpar_avg": L["ldpar"], "rmr0": L["rmr0D"].round(3)}).to_csv(index=False)
+                         "lc_mod": L["lc"].round(3), "dpar_avg": L["ldpar"], "rmr0": L["rmr0D"].round(3)}).to_csv(index=False)
 
 
 def pooled_row(meta_json="{}"):
@@ -998,6 +1354,8 @@ def pooled_row(meta_json="{}"):
         "mtl": S.get("mtl"), "mtl_se": S.get("mtl_se"), "mtl_sd": S.get("mtl_sd"),
         "mtl_dpar_mean": S.get("l_dpar_mean"), "rmr0D_length_mean": S.get("l_rmr0D_mean"),
         "rmr0D_length_sdm": S.get("l_rmr0D_sd"), "eCl_mean": S.get("eCl_mean"), "eCl_sdm": S.get("eCl_sd"),
+        "lc_no": S.get("lc_n"), "mtl_c": S.get("lc_mean"), "mtl_c_se": S.get("lc_se"), "mtl_c_sd": S.get("lc_sd"),
+        "cproj_model": S.get("cproj"), "R_mode": c.get("r_mode"), "R_mean_um": S.get("R_mean"),
     }
     for kk, v in row.items():
         if isinstance(v, (float, np.floating)) and not np.isfinite(v):
@@ -1058,6 +1416,7 @@ def batch(cfg_json, excl_json):
             select_sample(s["name"])
             cc = dict(cfg)
             cc["excluded"] = excl.get(s["name"], STATE["grains"].loc[STATE["grains"]["bad"], "id"].tolist())
+            cc["lexcluded"] = cfg.get("lex_by_sheet", {}).get(s["name"], [])
             compute(cc)
             rows.append(json.loads(pooled_row("{}")))
         except Exception as ex:
@@ -1066,6 +1425,7 @@ def batch(cfg_json, excl_json):
         select_sample(cur)
         cc = dict(cfg)
         cc["excluded"] = excl.get(cur, [])
+        cc["lexcluded"] = cfg.get("lex_by_sheet", {}).get(cur, [])
         compute(cc)
     csv = pd.DataFrame(rows).to_csv(index=False) if rows else ""
     return _j(dict(csv=csv, n=len(rows), errors=errs))
@@ -1131,17 +1491,22 @@ def summary_xlsx(meta_json="{}"):
                                                                                  "", "Dpar (avg) =", "rmr0ᴰ ="]
         cnts = [""] * 7 + ["Count"] + hist + ["", f"{S['mtl']:.2f}", _fnum(S["mtl_se"], "{:.2f}"), _fnum(S["mtl_sd"], "{:.2f}"),
                                              S["l_n"], "", _fnum(S["l_dpar_mean"], "{:.2f}"), _fnum(S["l_rmr0D_mean"], "{:.3f}")]
+        ccnt = ([""] * 7 + ["c-proj."] + S.get("lc_hist", [""] * 20) +
+                ["", _fnum(S.get("lc_mean"), "{:.2f}"), _fnum(S.get("lc_se"), "{:.2f}"), _fnum(S.get("lc_sd"), "{:.2f}"),
+                 S.get("lc_n", ""), "", "", ""]) if S.get("lc_n") else []
         nrow = max(len(df), len(lens))
         df = df.reindex(range(nrow)).fillna("")
         df[23] = pd.Series(lens).reindex(range(nrow)).fillna("")
         df[24] = pd.Series(cnts).reindex(range(nrow)).fillna("")
+        if ccnt:
+            df[25] = pd.Series(ccnt).reindex(range(nrow)).fillna("")
 
     var = pd.DataFrame({
         "Variable": ["M[238U]", "N₀", "d", "R", "q", "λd", "λf", "____", "ξ", "ζ (IsoplotR: ppm, µm², Ma)"],
-        "Value": [c["M"], c["No"], c["d"], round(c["R"] * 1e4, 4), c["q"], c["ld"], c["lf"], "", f"{S['xi']:.4e}", f"{S['zeta_isoplotr']:.4e}"],
+        "Value": [c["M"], c["No"], c["d"], round(S["R_mean"], 4), c["q"], c["ld"], c["lf"], "", f"{S['xi']:.4e}", f"{S['zeta_isoplotr']:.4e}"],
         "Unit": ["g/mol", "1/mol", "g/cm³", "µm", "—", "1/yr", "1/yr", "", "yr cm² ppm", "Ma µm² ppm"],
         "Comment": ["Molar mass 238U", "Avogadro's number", "Mineral density",
-                    "Etchable range of one fission fragment (≈ half the unannealed confined track length)",
+                    "Etchable range of one fission fragment (≈ half the unannealed confined track length): " + S["r_note"],
                     "Detection (etching/counting) efficiency", "Total 238U decay constant", "238U spontaneous fission decay constant",
                     "", "Aggregate factor ξ = M238U/(λf·N₀·d·R·q·1e-6) (Hasebe et al., 2004)",
                     "ζ to enter in IsoplotR (LA-ICP-MS, U in ppm, A in µm², ages in Ma; U errors as 2σ → ierr=2): ζ = 200·ξ"],
@@ -1149,12 +1514,13 @@ def summary_xlsx(meta_json="{}"):
     notes = pd.DataFrame({"Setting": [
         "Central age method", "Pooled age 1σ", "U uncertainty column", "ξ systematic error (%)", "rmr0 from Dpar",
         "rmr0 capped at 0.84", "eCl model", "Lengths marked Bad? excluded", "[U] treated as total U (238U abundance)",
-        "Calculator version", "Created"],
+        "R", "c-axis projection", "Calculator version", "Created"],
         "Value": [
         "Galbraith (2005) eq. 6.9 (as IsoplotR)" if c["ca_method"] != "legacy" else "Legacy Newton–Raphson (original sheet)",
         "Poisson ΣNs + U errors" if c["pooled_err"] == "poisson" else "Legacy weighted scatter of single-grain ages",
         "2SE (halved)" if c["uerr"] == "2se" else "1SE", c["xi_err"], f"{c['etchant']}, {ref07}", c["cap084"],
-        f"Ketcham {c['eclmodel']}", c["lbad_exclude"], bool(c.get("u_total")), VERSION, _dt.datetime.now().strftime("%Y-%m-%d %H:%M")]})
+        f"Ketcham {c['eclmodel']}", c["lbad_exclude"], bool(c.get("u_total")), S["r_note"],
+        f"Ketcham et al. (2007a), {S.get('cproj_label', '–')}", VERSION, _dt.datetime.now().strftime("%Y-%m-%d %H:%M")]})
 
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="xlsxwriter",
@@ -1165,13 +1531,14 @@ def summary_xlsx(meta_json="{}"):
         notes.to_excel(w, sheet_name="Settings", index=False)
         single_grain_table(R, dec + 2).to_excel(w, sheet_name="Single_Grain_Body", index=False)
         if len(L):
-            raw_l = L[["lid", "lno", "type", "length", "zdepth", "true", "azimuth", "dip", "cang", "ldpar", "ldpar_sd", "lnote"]]
+            raw_l = L[["lid", "lno", "type", "length", "zdepth", "true", "azimuth", "dip", "cang", "lc", "ldpar", "ldpar_sd", "lnote"]].copy()
             raw_l.columns = ["Length ID", "Length No", "Type", "Length", "z-depth", "True Length", "Azimuth", "Dip", "C-angle",
-                             "L-Dpar", "L-Dpar_std", "L-Note"]
+                             "lc,mod (c-axis projected)", "L-Dpar", "L-Dpar_std", "L-Note"]
             raw_l.to_excel(w, sheet_name="Raw_Length_Data", index=False)
             q = pd.DataFrame({"ns": k["ns"].astype(int).values, "age": k["age"].round(dec).values,
                               "age_sd": k["age_se"].round(dec).values, "dpar": k["dpar"].values, "rmr0": k["rmr0"].values})
             l2 = pd.DataFrame({"length_no": L["lid"].values, "true_length": L["true"].values, "C_angle": L["cang"].values,
+                               "lc_mod": L["lc"].round(3).values,
                                "dpar_avg": L["ldpar"].values, "rmr0": L["rmr0D"].round(3).values})
             pd.concat([q, l2], axis=1).to_excel(w, sheet_name="QTQt_Copy_Paste", index=False)
         wb = w.book

@@ -6,8 +6,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FT Age Calculator – LA-ICP-MS fission-track ages in the browser</title>
   <meta name="description" content="Calculate LA-ICP-MS fission-track single-grain, pooled and central ages, with radial plots, age distributions and track lengths, using Python and matplotlib in your browser. Your data never leaves your computer.">
-  <link rel="stylesheet" href="style.css?v=6">
-  <link rel="stylesheet" href="ftac.css?v=6">
+  <link rel="stylesheet" href="style.css?v=7">
+  <link rel="stylesheet" href="ftac.css?v=7">
   <script src="https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.js"></script>
 </head>
 <body>
@@ -120,6 +120,12 @@
                 <button type="button" data-min="Zircon">Zircon</button>
                 <button type="button" data-min="Monazite">Monazite</button>
               </div></div>
+            <div class="row"><label for="r_mode" title="R = etchable range ≈ half the initial (unannealed) mean track length l0">R from</label>
+              <select id="r_mode" data-cfg>
+                <option value="fixed">fixed value (below)</option>
+                <option value="dpar_grain">Dpar, each grain: R = l0/2</option>
+                <option value="dpar_mean">Dpar, sample mean: R = l0/2</option>
+              </select></div>
             <div class="row"><label for="R" title="Etchable range of one fission fragment, ≈ half the unannealed confined track length. 7.17 µm (Durango) is the Melbourne default; 7.5 µm Fish Canyon">R (µm)</label>
               <input type="number" id="R" data-cfg step="0.01" value="7.17"></div>
             <div class="row"><label for="Rpreset"></label>
@@ -131,6 +137,7 @@
             <div class="row"><label for="ld">λd (1/yr)</label><input type="text" id="ld" data-cfg value="1.55125e-10"></div>
             <div class="row"><label for="lf">λf (1/yr)</label><input type="text" id="lf" data-cfg value="8.52e-17"></div>
             <div class="row"><label for="No">N₀ (1/mol)</label><input type="text" id="No" data-cfg value="6.0221409e23"></div>
+            <p class="hint" id="rHint" hidden>l0 = 15.63 + 0.283·Dpar µm (5.5 M HNO₃ calibration of Carlson et al. 1999, as used by HeFTy/pyFTracks; 5 M Dpar converted first). Grains without Dpar use the sample mean.</p>
             <div class="xi" id="xiOut"></div>
             <button type="button" class="ghost small" id="constReset">Reset constants</button>
           </details>
@@ -149,6 +156,14 @@
           <details class="sec">
             <summary>Track lengths</summary>
             <label class="check"><input type="checkbox" id="lbad_exclude" data-cfg checked> Leave out lengths marked “Bad? = Yes”</label>
+            <div class="row"><label for="cproj" title="Ketcham et al. (2007a) Table 1; the paper recommends lines 1–2 for the Carlson (5.5 M) and Barbarand (5.0 M) protocols">c-axis projection</label>
+              <select id="cproj" data-cfg>
+                <option value="auto">auto from etchant</option>
+                <option value="C1999">Carlson 1999 (5.5 M HNO₃)</option>
+                <option value="B2003a1">Barbarand 2003, analyst 1 (5.0 M)</option>
+                <option value="B2003a3">Barbarand 2003, analyst 3 (5.0 M)</option>
+              </select></div>
+            <p class="hint">Ketcham et al. (2007a) model: ellipse l<sub>a</sub> = e₁l<sub>c</sub> + e₀, accelerated length reduction above φ<sub>alr</sub> = s₀e<sup>s₁l<sub>c</sub></sup> with a straight segment to I<sub>a</sub> = l<sub>a</sub>sin²φ<sub>alr</sub>. Each track is projected to the l<sub>c</sub> whose curve passes through it.</p>
           </details>
         </div>
 
@@ -186,6 +201,16 @@
             <label class="check"><input type="checkbox" id="list_removed" data-plot checked> List removed grains in the text box</label>
           </details>
 
+          <details class="sec" open data-for="radial">
+            <summary>Radial plot</summary>
+            <div class="row"><label for="rtrans">Transformation</label>
+              <select id="rtrans" data-plot><option value="log">log (central age, default)</option><option value="sqrt">square root</option><option value="linear">linear</option></select></div>
+            <div class="row"><label for="mix" title="Discrete mixture of normal components fitted in the chosen transformation (Galbraith &amp; Green 1990; IsoplotR's algorithm). Auto picks k by BIC.">Mixture model</label>
+              <select id="mix" data-plot><option value="0">none</option><option value="auto">auto (BIC, up to 4)</option><option value="2">2 components</option><option value="3">3 components</option><option value="4">4 components</option></select></div>
+            <label class="check"><input type="checkbox" id="mix_color" data-plot checked> Colour grains by their most likely peak</label>
+            <p class="hint">Hover a grain to project its age onto the arc.</p>
+          </details>
+
           <details class="sec" open data-for="scatter">
             <summary>Axes</summary>
             <div class="row"><label for="xvar">X</label><select id="xvar" data-plot class="varsel"></select></div>
@@ -209,7 +234,21 @@
 
           <details class="sec" open data-for="lengths">
             <summary>Lengths</summary>
-            <div class="row"><label for="lpanel">Panels</label><select id="lpanel" data-plot><option value="both">Histogram + angle to c-axis</option><option value="hist">Histogram only</option></select></div>
+            <div class="row"><label for="lpanel">Panels</label><select id="lpanel" data-plot><option value="both">Histogram + angle to c-axis</option><option value="hist">Histogram only (lab style)</option></select></div>
+            <p class="hint">Click a track in a length-vs-angle panel to remove it (or add it back). <span id="lexInfo"></span></p>
+            <button type="button" class="ghost small" id="lexReset" hidden>Restore all removed lengths</button>
+            <label class="check"><input type="checkbox" id="lproj" data-plot checked> c-axis projected lengths (second row)</label>
+            <div class="row"><label for="lcvar">Colour bins by</label>
+              <select id="lcvar" data-plot><option value="none">single colour</option><option value="ldpar">Dpar</option><option value="cang">angle to c-axis</option><option value="rmr0D">rmr0 from Dpar</option><option value="zdepth">z-depth</option></select></div>
+            <div class="row"><label for="lcmap">Bin colour map</label>
+              <select id="lcmap" data-plot><option>viridis</option><option>plasma</option><option>cividis</option><option>coolwarm</option><option>RdYlBu_r</option><option>PiYG</option><option>turbo</option></select></div>
+            <label class="check"><input type="checkbox" id="lkde" data-plot checked> KDE over the histograms</label>
+            <div class="row"><label for="lkde_bw" title="0 = Silverman's rule">KDE bandwidth (µm)</label><input type="number" id="lkde_bw" data-plot value="0" min="0" step="0.05"></div>
+            <div class="checks4">
+              <label class="check"><input type="checkbox" id="lsd_band" data-plot> ± SD band</label>
+              <label class="check"><input type="checkbox" id="ldpar_txt" data-plot> Dpar / lc0 in text</label>
+            </div>
+            <div class="row"><label for="ldec">Length decimals</label><select id="ldec" data-plot><option>1</option><option>2</option></select></div>
             <div class="row"><label for="lbin">Bin width (µm)</label><input type="number" id="lbin" data-plot value="1" min="0.25" step="0.25"></div>
           </details>
 
@@ -220,7 +259,7 @@
               <label class="check" data-for="summary scatter kde"><input type="checkbox" id="show_pooled" data-plot checked> Pooled</label>
               <label class="check"><input type="checkbox" id="show_central" data-plot checked> Central</label>
               <label class="check"><input type="checkbox" id="labels" data-plot checked> Grain labels</label>
-              <label class="check" data-for="radial scatter"><input type="checkbox" id="show_excl" data-plot checked> Excluded (×)</label>
+              <label class="check" data-for="radial scatter" title="Untick to hide grains you removed; ticked, they show as grey × and can be clicked to add them back"><input type="checkbox" id="show_excl" data-plot checked> Show removed grains</label>
               <label class="check"><input type="checkbox" id="legend" data-plot checked> Legend</label>
               <label class="check" data-for="summary scatter"><input type="checkbox" id="ylog" data-plot> Log age axis</label>
               <label class="check" data-for="radial"><input type="checkbox" id="textbox_r" data-plot checked> Text box</label>
@@ -244,7 +283,8 @@
             <div class="row"><label for="msize">Marker size</label><input type="number" id="msize" data-plot value="120" min="10" step="10"></div>
             <div class="row"><label for="band_color">Central band</label><input type="color" id="band_color" data-plot value="#6495ed"></div>
             <div class="row"><label for="kde_color">KDE line</label><input type="color" id="kde_color" data-plot value="#be5103"></div>
-            <div class="row"><label for="lcolor">Length bars</label><input type="color" id="lcolor" data-plot value="#9aa7b8"></div>
+            <div class="row"><label for="lcolor">Length bars</label><input type="color" id="lcolor" data-plot value="#d3d3d3"></div>
+            <div class="row"><label for="lccolor">Projected bars</label><input type="color" id="lccolor" data-plot value="#d3d3d3"></div>
             <button type="button" class="ghost small" id="plotReset">Reset plot settings</button>
           </details>
         </div>
@@ -353,6 +393,6 @@
     <a href="https://github.com/malcmcmreal/Fission-Track-Age-Calculator">source on GitHub</a> ·
     runs on <a href="https://pyodide.org">Pyodide</a>, styled after <a href="https://malcmcmreal.github.io/sciplot/">SciPlot</a>
   </footer>
-  <script src="app.js?v=6"></script>
+  <script src="app.js?v=7"></script>
 </body>
 </html>
