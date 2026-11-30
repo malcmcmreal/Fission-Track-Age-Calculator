@@ -36,9 +36,9 @@ MINERALS = {
 }
 DEFAULT_CFG = dict(R=7.17e-4, q=0.93, d=3.21, M=238.051, ld=1.55125e-10, lf=8.52e-17,
                    No=6.0221409e23, mineral="Apatite", uerr="2se", excluded=[],
-                   etchant="5.5M HNO3", rmr0model="2007", eclmodel="2007", cap084=True,
+                   etchant="5.5M HNO3", rmr0model="2007", eclmodel="2007", cap084=False,
                    pooled_err="poisson", ca_method="galbraith", xi_err=0.0,
-                   lbad_exclude=True, decimals=1, u_total=False, r_mode="fixed", cproj="auto", lexcluded=[])
+                   lbad_exclude=True, decimals=1, u_total=False, r_mode="fixed", cproj="auto", lexcluded=[], L0_ref=14.34, Dpar_ref=1.91, xi_mode="absolute", xi_cal=None)
 
 # ²³⁸U atoms per total-U mass: IsoplotR's absolute ζ uses M(U) × (1 + 238U/235U)/(238U/235U)
 U_NAT, U238_U235 = 238.02891, 137.818
@@ -259,6 +259,111 @@ def mixture_bic(z, sz, kmax=4):
         else:
             return k - 1
     return kmax
+
+
+def _ncdf(x):
+    return 0.5 * (1 + np.vectorize(math.erf)(np.asarray(x, float) / math.sqrt(2)))
+
+
+def _minage_nll(par, z, s, Mz):
+    """Negative log-likelihood of Galbraith's 3-parameter minimum age model (Galbraith 2005, Sec. 6.11;
+    IsoplotR get_minage_L), in IsoplotR's transformed parameters (γ, logit π, log σ)."""
+    gam = par[0]
+    prop = 1 / (1 + math.exp(-par[1]))
+    sig = math.exp(par[2])
+    mu = gam
+    AA = prop / np.sqrt(2 * np.pi * s ** 2)
+    BB = -0.5 * ((z - gam) / s) ** 2
+    CC = (1 - prop) / np.sqrt(2 * np.pi * (sig ** 2 + s ** 2))
+    mu0 = (mu / sig ** 2 + z / s ** 2) / (1 / sig ** 2 + 1 / s ** 2)
+    s0 = 1 / np.sqrt(1 / sig ** 2 + 1 / s ** 2)
+    DD = 1 - _ncdf((gam - mu0) / s0)
+    EE = 1 - _ncdf((gam - mu) / sig)
+    FF = -0.5 * (z - mu) ** 2 / (sig ** 2 + s ** 2)
+    fu = AA * np.exp(BB) + CC * (DD / EE) * np.exp(FF)
+    fu = np.clip(fu, 1e-300, 1e300)
+    return float(-np.sum(np.log(fu)))
+
+
+def _nelder_mead(fun, x0, lo, hi, iters=3000):
+    n = len(x0)
+    clip = lambda x: np.minimum(np.maximum(x, lo), hi)
+    pts = [clip(np.array(x0, float))]
+    for i in range(n):
+        x = np.array(pts[0])
+        x[i] += 0.25 * (hi[i] - lo[i]) / 10 + 0.05
+        pts.append(clip(x))
+    vals = [fun(x) for x in pts]
+    for _ in range(iters):
+        o = np.argsort(vals)
+        pts = [pts[i] for i in o]
+        vals = [vals[i] for i in o]
+        if abs(vals[-1] - vals[0]) < 1e-10 * (1 + abs(vals[0])) and np.max(np.abs(np.array(pts) - pts[0])) < 1e-8:
+            break
+        cen = np.mean(pts[:-1], axis=0)
+        xr = clip(cen + (cen - pts[-1]))
+        fr = fun(xr)
+        if fr < vals[0]:
+            xe = clip(cen + 2 * (cen - pts[-1]))
+            fe = fun(xe)
+            pts[-1], vals[-1] = (xe, fe) if fe < fr else (xr, fr)
+        elif fr < vals[-2]:
+            pts[-1], vals[-1] = xr, fr
+        else:
+            xc = clip(cen + 0.5 * (pts[-1] - cen))
+            fc = fun(xc)
+            if fc < vals[-1]:
+                pts[-1], vals[-1] = xc, fc
+            else:
+                pts = [pts[0]] + [clip(pts[0] + 0.5 * (p_ - pts[0])) for p_ in pts[1:]]
+                vals = [vals[0]] + [fun(p_) for p_ in pts[1:]]
+    i = int(np.argmin(vals))
+    return pts[i], vals[i]
+
+
+def min_age_fit(t, st, trans="log"):
+    """Galbraith's 3-parameter minimum age model (port of IsoplotR min_age_model, np = 3), fitted in the chosen
+    transformation; uncertainties from the numerical Hessian, propagated to γ as in IsoplotR."""
+    f, finv, sf, _ = TRANSFORMS[trans]
+    t = np.asarray(t, float)
+    st = np.asarray(st, float)
+    z, s = f(t), sf(t, st)
+    zs = np.sort(z)
+    _, _, cdisp, _ = central_age_galbraith(np.exp(z), np.exp(z) * s) if trans == "log" else (0, 0, 100 * np.std(z) / max(abs(np.mean(z)), 1e-9), 0)
+    sig0 = max(cdisp / 100.0, 1e-3) if trans == "log" else max(np.std(z, ddof=1), 1e-6)
+    init = np.array([np.mean(zs[:2]), 0.0, math.log(sig0)])
+    lo = np.array([zs[0], -20.0, init[2] - 20])
+    hi = np.array([float(np.sum(z / s ** 2) / np.sum(1 / s ** 2)) if trans != "log" else math.log(central_age_galbraith(t, st)[0]),
+                   20.0, init[2] + 2])
+    hi[0] = max(hi[0], lo[0] + 1e-9)
+    fun = lambda pr: _minage_nll(pr, z, s, zs[-1])
+    best, val = None, np.inf
+    for g0 in (init[0], zs[0] + 0.25 * (hi[0] - zs[0]), zs[0] + 0.6 * (hi[0] - zs[0])):
+        x, v = _nelder_mead(fun, np.array([min(max(g0, lo[0]), hi[0]), init[1], init[2]]), lo, hi)
+        if v < val:
+            best, val = x, v
+    if best[2] < -10:
+        best[1] = 10
+    h = np.array([1e-4, 1e-3, 1e-3])
+    H = np.zeros((3, 3))
+    for i in range(3):
+        for j in range(3):
+            ei, ej = np.eye(3)[i] * h[i], np.eye(3)[j] * h[j]
+            H[i, j] = (fun(best + ei + ej) - fun(best + ei - ej) - fun(best - ei + ej) + fun(best - ei - ej)) / (4 * h[i] * h[j])
+    try:
+        E = np.linalg.inv(H)
+        J = np.diag([1.0, math.exp(best[1]) / (1 + math.exp(best[1])) ** 2, math.exp(best[2])])
+        E = J @ E @ J.T
+        sg = math.sqrt(E[0, 0]) if E[0, 0] > 0 else float("nan")
+        sp = math.sqrt(E[1, 1]) if E[1, 1] > 0 else float("nan")
+    except np.linalg.LinAlgError:
+        sg = sp = float("nan")
+    gam = best[0]
+    age = float(finv(gam))
+    age_se = age * sg if trans == "log" else (2 * gam * sg if trans == "sqrt" else sg)
+    prop = 1 / (1 + math.exp(-best[1]))
+    return dict(min=True, k=1, ages=np.array([age]), age_se=np.array([age_se]), props=np.array([prop]),
+                se_p=np.array([sp]), sigma=math.exp(best[2]), L=-val, membership=np.zeros(len(t), int), trans=trans)
 
 
 TRANSFORMS = {
@@ -516,6 +621,14 @@ def l0_from_dpar(dpar, etchant, projected=False):
     return 16.10 + 0.205 * d if projected else 15.63 + 0.283 * d
 
 
+def l0_lab(dpar, etchant, L0_ref, Dpar_ref, projected=False):
+    """Lab-calibrated initial length (Ketcham et al. 2009, Sec. 4): the analyst's own induced-track L0 measured on a
+    reference apatite (Dpar_ref, same etching) shifted with the Carlson et al. (1999) slope: L0 + 0.283·(Dpar − Dpar_ref)
+    (0.205 for c-axis projected lengths). Both Dpars are in the lab's own etching protocol, so no conversion is applied."""
+    d = np.asarray(dpar, float)
+    return L0_ref + (0.205 if projected else 0.283) * (d - Dpar_ref)
+
+
 def _reasons(g):
     reason = pd.Series("", index=g.index, dtype=object)
     ustr = g["u_raw"].str.lower()
@@ -537,15 +650,24 @@ def compute(cfg_json):
     ld = c["ld"]
     dpar_mean_all = g["dpar"].mean()
     r_note = f"fixed R = {c['R'] * 1e4:.3f} µm"
-    if c.get("r_mode") in ("dpar_grain", "dpar_mean") and np.isfinite(dpar_mean_all):
-        if c["r_mode"] == "dpar_grain":
-            dp = g["dpar"].fillna(dpar_mean_all)
-        else:
+    if c.get("xi_mode") == "calibrated" and c.get("xi_cal"):
+        R_cm = pd.Series(np.nan, index=g.index)
+        xis = np.full(len(g), float(c["xi_cal"]))
+        r_note = f"ξ calibrated on an age standard = {float(c['xi_cal']):.2f} yr cm² ppm (R, q, d, λf not used)"
+    elif c.get("r_mode") in ("dpar_grain", "dpar_mean", "dpar_lab") and np.isfinite(dpar_mean_all):
+        if c["r_mode"] == "dpar_mean":
             dp = pd.Series(dpar_mean_all, index=g.index)
-        R_cm = l0_from_dpar(dp, c["etchant"]) / 2 * 1e-4          # R = l0/2
+        else:
+            dp = g["dpar"].fillna(dpar_mean_all)
+        if c["r_mode"] == "dpar_lab":
+            l0 = l0_lab(dp, c["etchant"], float(c.get("L0_ref") or 14.34), float(c.get("Dpar_ref") or 1.91))
+            how = f"lab L0 {float(c.get('L0_ref') or 14.34):.2f} µm at Dpar {float(c.get('Dpar_ref') or 1.91):.2f} µm + 0.283·ΔDpar"
+        else:
+            l0 = l0_from_dpar(dp, c["etchant"])
+            how = "Carlson et al. (1999) Eq. 1, " + ("each grain" if c["r_mode"] == "dpar_grain" else "sample mean")
+        R_cm = np.asarray(l0) / 2 * 1e-4                             # R = l0/2
         xis = np.array([xi_factor(dict(c, R=r)) for r in R_cm])
-        r_note = (f"R = l0/2 from Dpar ({'each grain' if c['r_mode'] == 'dpar_grain' else 'sample mean'}); "
-                  f"mean R = {np.mean(R_cm) * 1e4:.3f} µm")
+        r_note = f"R = l0/2 from Dpar ({how}); mean R = {np.mean(R_cm) * 1e4:.3f} µm"
     else:
         R_cm = pd.Series(c["R"], index=g.index)
         xis = np.full(len(g), xi_factor(c))
@@ -872,7 +994,13 @@ def _plot_radial(fig, R, p, pts):
     ax = fig.add_subplot(111)
     trans = p.get("rtrans", "log")
     f, finv, sf, tname = TRANSFORMS[trans]
-    z0 = float(f(S["central"]))
+    kk0 = g[g["incl"]]
+    if trans == "log":
+        z0 = float(f(S["central"]))                       # IsoplotR: central age
+    else:                                                 # Galbraith (1990) / RadialPlotter Eq. 4: weighted mean
+        zz, ss = f(kk0["age"].values), sf(kk0["age"].values, kk0["age_se"].values)
+        z0 = float(np.sum(zz / ss ** 2) / np.sum(1 / ss ** 2))
+    zref_age = float(finv(z0))
     ok = np.isfinite(g["age"]) & (g["age"] > 0)
     show = g[ok & (g["incl"] | bool(p.get("show_excl", True)))].copy()
     show["x"] = 1 / sf(show["age"], show["age_se"])
@@ -883,14 +1011,17 @@ def _plot_radial(fig, R, p, pts):
     nmix = p.get("mix", "0")
     if nmix not in ("0", 0, None, "") and len(k) >= 4:
         try:
-            fit = mixture_fit(k["age"].values, k["age_se"].values, "auto" if nmix == "auto" else int(nmix), trans)
+            if nmix == "min":
+                fit = min_age_fit(k["age"].values, k["age_se"].values, trans)
+            else:
+                fit = mixture_fit(k["age"].values, k["age_se"].values, "auto" if nmix == "auto" else int(nmix), trans)
         except Exception:
             fit = None
     xmax = show["x"].max() * 1.05
     ax.axhspan(-2, 2, color=p.get("band_color", "cornflowerblue"), alpha=0.18, zorder=0, lw=0)
     ax.axhline(0, color="k", lw=0.8, ls="--", zorder=1)
     ms = p.get("msize", 120) * 0.5
-    if fit is not None and p.get("mix_color", True):
+    if fit is not None and p.get("mix_color", True) and not fit.get("min"):
         cols = [PEAK_COLORS[i % 4] for i in fit["membership"]]
         ax.scatter(k["x"], k["y"], c=cols, s=ms, edgecolor="k", linewidth=0.6, zorder=3)
     else:
@@ -940,10 +1071,16 @@ def _plot_radial(fig, R, p, pts):
         ax.plot([x1_, x1_ * 1.025], [y1_, y1_ * 1.025], color="k", lw=0.9, clip_on=False)[0].set_in_layout(False)
         ax.annotate(f"{t:g}" + (" Ma" if i == len(ticks) - 1 else ""), (x1_ * 1.03, y1_ * 1.03), ha="left", va="center",
                     fontsize=p.get("font", 10) - 1, annotation_clip=False).set_in_layout(False)
-    xc, yc = onarc(S["central"])
+    xc, yc = onarc(zref_age)
     ax.plot([0, xc], [0, yc], color="k", lw=0.8, ls=":")
     d = p.get("decimals", 1)
-    if fit is not None:
+    if fit is not None and fit.get("min"):
+        xp_, yp_ = onarc(fit["ages"][0])
+        ax.plot([0, xp_], [0, yp_], color=PEAK_COLORS[0], lw=1.8, zorder=4,
+                label=f"Minimum age: {fit['ages'][0]:.{d}f} ± {fit['age_se'][0]:.{d}f} Ma (p = {fit['props'][0]:.2f})")
+        ax.legend(loc="lower left", fontsize=p.get("font", 10) - 1, framealpha=0.9,
+                  title=f"Minimum age model (3-parameter, {tname})", title_fontsize=p.get("font", 10) - 1)
+    elif fit is not None:
         for i, (ta, ts, pr) in enumerate(zip(fit["ages"], fit["age_se"], fit["props"])):
             xp_, yp_ = onarc(ta)
             ax.plot([0, xp_], [0, yp_], color=PEAK_COLORS[i % 4], lw=1.6, zorder=4,
@@ -963,7 +1100,8 @@ def _plot_radial(fig, R, p, pts):
     ax.spines["right"].set_visible(False)
     txt = (f"Central age = {S['central']:.{d}f} ± {S['central_se']:.{d}f} Ma (1σ)\n"
            f"dispersion = {S['disp']:.1f}%   n = {S['n']}\n"
-           f"χ² = {S['chi2']:.1f},  p(χ²) = {S['p']:.1f}%" + ("" if trans == "log" else f"\n{tname} transformation"))
+           f"χ² = {S['chi2']:.1f},  p(χ²) = {S['p']:.1f}%" +
+           ("" if trans == "log" else f"\n{tname} transformation; centre = weighted mean {zref_age:.{d}f} Ma"))
     if p.get("textbox", True):
         ax.text(0.02, 0.98, txt, transform=ax.transAxes, ha="left", va="top", fontsize=p.get("font", 10),
                 bbox=dict(facecolor="white", edgecolor="0.8", alpha=0.85))
@@ -1154,7 +1292,7 @@ def _len_angle(fig, ax, L, ycol, p, ylabel, title, flat=None, pts=None):
     if cv.notna().any():
         fig.colorbar(sc, ax=ax).set_label(lab)
     if flat is not None and np.isfinite(flat):
-        ax.axhline(flat, color="#BE5103", lw=1.2, ls="--")
+        ax.axhline(flat, color="#BE5103", lw=1.2, ls="--", label=f"mean {flat:.2f} µm")
     Lrm = STATE["res"].get("Lrm")
     if p.get("show_excl", True) and Lrm is not None and len(Lrm):
         ok = Lrm[ycol].notna() & Lrm["cang"].notna()
@@ -1192,7 +1330,8 @@ def _plot_lengths(fig, R, p, pts):
               f"MTL = {S['mtl']:.{ld}f}±{S['mtl_se']:.{ld}f} µm\nSD = {S['mtl_sd']:.{ld}f} µm\nN = {S['l_n']}" + dtxt,
               S["mtl"], S["mtl_sd"], cvals=L[lv] if lv in L else None)
     if angle:
-        _len_angle(fig, fig.add_subplot(rows, cols, 2), L, "true", p, "Track length (µm)", "Length vs angle to c-axis", pts=pts)
+        _len_angle(fig, fig.add_subplot(rows, cols, 2), L, "true", p, "Track length (µm)", "Length vs angle to c-axis",
+                   flat=S["mtl"], pts=pts)
     if proj:
         ax = fig.add_subplot(rows, cols, cols + 1)
         l0t = f"\nlc0 (Dpar) = {S['lc0']:.1f} µm" if p.get("ldpar_txt", False) and np.isfinite(S.get("lc0", np.nan)) else ""
@@ -1367,6 +1506,26 @@ def pooled_row(meta_json="{}"):
     return _j(row)
 
 
+def calibrate_xi(std_age, std_err=0.0):
+    """ξ from an age standard measured in this sheet (port of IsoplotR set.zeta for LA-ICP-MS):
+    per grain ξj = U·A·(e^{λt} − 1)/(λ·Ns), combined with the Galbraith central (log) mean; zero-track grains skipped.
+    Returns ξ ± 1σ (yr cm² ppm) and the 2ξ·10² ζ IsoplotR would report."""
+    R = STATE["res"]
+    g, c = R["g"], R["c"]
+    k = g[g["incl"] & (g["ns"] > 0)]
+    if len(k) < 2:
+        raise ValueError("Need at least two included grains with tracks to calibrate ξ.")
+    L = c["ld"]
+    t = float(std_age) * 1e6
+    st = float(std_err or 0) * 1e6
+    e = math.exp(L * t) - 1
+    xi_j = k["u"] * k["area"] * e / (L * k["ns"])
+    sx = xi_j * np.sqrt((L * math.exp(L * t) * st / e) ** 2 + 1 / k["ns"] + (k["sU"] / k["u"]) ** 2)
+    xi, sxi, disp, _ = central_age_galbraith(xi_j.values, sx.values)
+    return _j(dict(xi=xi, xi_se=sxi, xi_rel=100 * sxi / xi, disp=disp, n=len(k), zeta_isoplotr=200 * xi,
+                   R_equiv_um=xi_factor(dict(c, R=1e-4)) / xi, sheet=STATE["sheet"]))
+
+
 def isoplotr_session(meta_json="{}"):
     """IsoplotR GUI session (.json, as its Save/Open buttons use) and an R read.data() CSV for the current sample.
     LA-ICP-MS format 2: Ns, A (µm²), U (ppm) and its error given at 2σ (ierr = 2); ζ = 200·ξ (Ma, µm², ppm).
@@ -1401,6 +1560,58 @@ def isoplotr_session(meta_json="{}"):
     lines += [f"{a},{b},{u},{e}" for a, b, u, e, o in zip(Ns, A, U, sU2, omit) if not o]
     return _j(dict(session=json.dumps(session), csv="\n".join(lines) + "\n", n=len(Ns), n_omit=omit.count("x"),
                    zeta=zeta, spot=spot))
+
+
+def hefty_files(meta_json="{}"):
+    """HeFTy v1.8 import files (manual Appendix A.4 and A.5).
+    Age file, 'LAICPMS ratio' zeta mode: Pcorr = [U] (ppm) with its 1σ, zeta = 2ξ (yr cm² ppm, area in cm²), so that
+    HeFTy's t ≈ ζ·ρs/(2·Pcorr) equals t ≈ ξ·ρs/[U] used here. Length file: length, angle, Dpar (5.5 M equivalent)."""
+    R = STATE["res"]
+    S, c, g, L = R["S"], R["c"], R["g"], R["L"]
+    m = _meta(meta_json)
+    name = str(m.get("Sample") or STATE["sheet"])
+    k = g[g["incl"]]
+    to55 = (lambda d: 0.9231 * d + 0.2515) if c["etchant"] == "5M HNO3" else (lambda d: d)
+    dmean = float(np.nanmean(k["dpar"])) if k["dpar"].notna().any() else float("nan")
+    zeta = 2 * S["xi"]
+    szeta = zeta * c["xi_err"] / 100.0
+    hdr = [name, f"FT Age Calculator {VERSION}: [U] (ppm) used as Pcorr, zeta = 2*xi; Dpar "
+           + ("converted 5.0 M -> 5.5 M (0.9231*Dpar + 0.2515)" if c["etchant"] == "5M HNO3" else "5.5 M HNO3")]
+    a = hdr + ["Zeta:\tLAICPMS ratio", "zeta\tsig zeta", f"{zeta:.4f}\t{szeta:.4f}",
+               "Ns\tArea (cm²)\tPcorr\tsig(Pcorr)\tDpar"]
+    for r in k.itertuples():
+        dp = to55(r.dpar) if np.isfinite(r.dpar) else to55(dmean)
+        a.append(f"{int(r.ns)}\t{r.area:.6g}\t{r.u:.6g}\t{r.sU:.6g}\t{dp:.3f}")
+    lf = ""
+    if len(L):
+        ln = hdr + ["length\tangle\tDpar"]
+        ldm = float(np.nanmean(L["ldpar"])) if L["ldpar"].notna().any() else dmean
+        for r in L.itertuples():
+            dp = to55(r.ldpar) if np.isfinite(r.ldpar) else to55(ldm)
+            ang = f"{r.cang:.2f}" if np.isfinite(r.cang) else "0"
+            ln.append(f"{r.true:.3f}\t{ang}\t{dp:.3f}")
+        lf = "\n".join(ln) + "\n"
+    return _j(dict(age="\n".join(a) + "\n", lengths=lf, zeta=zeta))
+
+
+def qtqt_paste(meta_json="{}"):
+    """QTQt v5.4 paste blocks (user guide p.11–12): ages 'Ns  age  1σ  comp' and lengths 'length  angle  comp',
+    space-separated, no headers; comp = Dpar. QTQt converts LA-ICP-MS ages to equivalent Ni itself."""
+    R = STATE["res"]
+    c, g, L = R["c"], R["g"], R["L"]
+    k = g[g["incl"]]
+    dmean = float(np.nanmean(k["dpar"])) if k["dpar"].notna().any() else 0.0
+    ages = "\n".join(f"{int(r.ns)} {r.age:.3f} {r.age_se:.3f} {(r.dpar if np.isfinite(r.dpar) else dmean):.3f}"
+                     for r in k.itertuples()) + "\n"
+    lens = ""
+    if len(L):
+        ldm = float(np.nanmean(L["ldpar"])) if L["ldpar"].notna().any() else dmean
+        lens = "\n".join(f"{r.true:.3f} {(r.cang if np.isfinite(r.cang) else 0):.2f} {(r.ldpar if np.isfinite(r.ldpar) else ldm):.3f}"
+                          for r in L.itertuples()) + "\n"
+    note = ("QTQt: paste ages into the Ni/LA-ICPMS age table and tick 'Convert ICPMS to Ni_eq'; paste lengths into the "
+            "length table. Etchant in QTQt: " + ("5.5 M (code 0, Donelick)" if c["etchant"] == "5.5M HNO3" else "5 M (code 1)")
+            + ". Composition = Dpar.")
+    return _j(dict(ages=ages, lengths=lens, note=note))
 
 
 def batch(cfg_json, excl_json):
@@ -1535,12 +1746,12 @@ def summary_xlsx(meta_json="{}"):
             raw_l.columns = ["Length ID", "Length No", "Type", "Length", "z-depth", "True Length", "Azimuth", "Dip", "C-angle",
                              "lc,mod (c-axis projected)", "L-Dpar", "L-Dpar_std", "L-Note"]
             raw_l.to_excel(w, sheet_name="Raw_Length_Data", index=False)
-            q = pd.DataFrame({"ns": k["ns"].astype(int).values, "age": k["age"].round(dec).values,
-                              "age_sd": k["age_se"].round(dec).values, "dpar": k["dpar"].values, "rmr0": k["rmr0"].values})
-            l2 = pd.DataFrame({"length_no": L["lid"].values, "true_length": L["true"].values, "C_angle": L["cang"].values,
-                               "lc_mod": L["lc"].round(3).values,
-                               "dpar_avg": L["ldpar"].values, "rmr0": L["rmr0D"].round(3).values})
-            pd.concat([q, l2], axis=1).to_excel(w, sheet_name="QTQt_Copy_Paste", index=False)
+            dmq = float(np.nanmean(k["dpar"])) if k["dpar"].notna().any() else 0.0
+            q = pd.DataFrame({"Ns": k["ns"].astype(int).values, "ICPMS age (Ma)": k["age"].round(3).values,
+                              "1σ (Ma)": k["age_se"].round(3).values, "Dpar": k["dpar"].fillna(dmq).values})
+            l2 = pd.DataFrame({"length": L["true"].values, "angle": L["cang"].fillna(0).values,
+                               "Dpar ": L["ldpar"].fillna(dmq).values})
+            pd.concat([q, pd.DataFrame({"": [""] * len(q)}), l2], axis=1).to_excel(w, sheet_name="QTQt_Copy_Paste", index=False)
         wb = w.book
         ws = w.sheets["Summary"]
         sci = wb.add_format({"num_format": "0.000E+00"})

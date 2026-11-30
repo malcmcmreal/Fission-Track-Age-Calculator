@@ -1,7 +1,7 @@
 // FT Age Calculator front end. The maths and figures live in ftcalc.py (run by Pyodide);
 // this file handles the controls, file loading, the results/table and the clickable figure.
 
-const PY_VERSION = 8;              // bump with ?v= in index.html when ftcalc.py changes
+const PY_VERSION = 9;              // bump with ?v= in index.html when ftcalc.py changes
 const LS_KEY = 'ftac-settings-v1';
 const LS_META = 'ftac-meta-defaults';
 const $ = (id) => document.getElementById(id);
@@ -77,6 +77,7 @@ function getCfg() {
   const c = {};
   cfgEls().forEach((el) => { c[el.id] = val(el); });
   ['ld', 'lf', 'No'].forEach((k) => { c[k] = numOr(c[k], +CONST_DEF[k]); });
+  c.xi_cal = c.xi_cal ? +c.xi_cal : null;
   ['R', 'q', 'd', 'M'].forEach((k) => { c[k] = numOr(c[k], +CONST_DEF[k]); });
   c.R = c.R * 1e-4;                       // UI is µm, ftcalc.py works in cm
   c.decimals = +c.decimals;
@@ -98,7 +99,7 @@ function getPlot() {
 }
 function saveSettings() {
   try {
-    const s = { cmapv2: true, kind, tab: curTab(), cfg: {}, plot: {}, mineral: document.querySelector('#mineralSeg .on')?.dataset.min };
+    const s = { cmapv2: true, capv3: true, kind, tab: curTab(), cfg: {}, plot: {}, mineral: document.querySelector('#mineralSeg .on')?.dataset.min };
     cfgEls().forEach((el) => { s.cfg[el.id] = val(el); });
     plotEls().forEach((el) => { s.plot[el.id] = val(el); });
     localStorage.setItem(LS_KEY, JSON.stringify(s));
@@ -112,6 +113,7 @@ function loadSettings() {
   let s = null;
   try { s = JSON.parse(localStorage.getItem(LS_KEY) || 'null'); } catch (e) { s = null; }
   if (!s) return;
+  if (!s.capv3 && s.cfg) s.cfg.cap084 = false;   // cap no longer default (not in Ketcham 1999/2007)
   Object.entries(s.cfg || {}).forEach(([k, v]) => { const el = $(k); if (el) setVal(el, v); });
   if (!s.cmapv2) { if (s.plot) { s.plot.cmap = 'coolwarm'; s.plot.cmap2 = 'coolwarm'; s.plot.lcmap = 'coolwarm'; } }   // coolwarm is now the default everywhere
   Object.entries(s.plot || {}).forEach(([k, v]) => { const el = $(k); if (el) setVal(el, v); });
@@ -193,7 +195,7 @@ function openBook() {
     if (!ok.length) { $('loadWarn').textContent = 'No sheet with a “Grain/Mica ID” header row was found.'; return; }
     $('sheet').value = ok[0].name;
     selectSheet(ok[0].name);
-    ['xSummary', 'xAges', 'xLengths', 'xPooled', 'xBatch', 'xIsoJson', 'xIsoCsv'].forEach((id) => { $(id).disabled = false; });
+    ['xSummary', 'xAges', 'xLengths', 'xPooled', 'xBatch', 'xIsoJson', 'xIsoCsv', 'xHeftyAge', 'xHeftyLen', 'xQtqtAge', 'xQtqtLen'].forEach((id) => { $(id).disabled = false; });
     document.querySelectorAll('[data-exp]').forEach((b) => { b.disabled = false; });
     if (curTab() === 'data') setTab('grains');
   } catch (e) { showError(e); }
@@ -343,16 +345,20 @@ function onCfg() { saveSettings(); clearTimeout(computeTimer); computeTimer = se
 function compute() {
   const c = getCfg();
   const x = xiText(c);
-  const rDp = c.r_mode !== 'fixed';
-  $('R').disabled = rDp; $('Rpreset').disabled = rDp; $('rHint').hidden = !rDp;
-  $('xiOut').innerHTML = rDp ? 'ξ varies with R from Dpar – see below once calculated' : x.html;
+  const cal = c.xi_mode === 'calibrated';
+  const rDp = !cal && c.r_mode !== 'fixed';
+  $('calBox').hidden = !cal; $('labL0').hidden = c.r_mode !== 'dpar_lab' || cal;
+  ['R', 'Rpreset', 'r_mode', 'q', 'd', 'M', 'lf', 'No'].forEach((id) => { $(id).disabled = cal || (rDp && (id === 'R' || id === 'Rpreset')); });
+  $('rHint').hidden = !rDp;
+  $('xiOut').innerHTML = cal ? (c.xi_cal ? `ξ = ${(+c.xi_cal).toFixed(2)} yr cm² ppm (calibrated)<br>IsoplotR ζ = ${(200 * c.xi_cal).toExponential(4)}` : 'Calibrate on a standard first') :
+    (rDp ? 'ξ varies with R from Dpar – see below once calculated' : x.html);
   $('b-xi').textContent = `ξ ${x.xi.toFixed(1)}`;
   $('b-kin').textContent = `${c.etchant}, ${c.rmr0model}`;
   if (!F || !sample) return;
   $('err').textContent = '';
   try {
     res = call('compute', JSON.stringify(c));
-    if (c.r_mode !== 'fixed' && res.summary.n) {
+    if (c.xi_mode !== 'calibrated' && c.r_mode !== 'fixed' && res.summary.n) {
       $('xiOut').innerHTML = `${esc(res.summary.r_note)}<br>mean ξ = ${res.summary.xi.toExponential(4)} yr cm² ppm<br>IsoplotR ζ (mean) = ${res.summary.zeta_isoplotr.toExponential(4)}`;
       $('b-xi').textContent = `R ${res.summary.R_mean.toFixed(2)} µm`;
     }
@@ -580,6 +586,33 @@ function isoplotr(kind) {
 }
 $('xIsoJson').addEventListener('click', () => isoplotr('json'));
 $('xIsoCsv').addEventListener('click', () => isoplotr('csv'));
+
+// ------------------------------------------------------------------ ξ calibration on a standard
+$('calBtn').addEventListener('click', () => {
+  if (!F || !res?.summary.n) { $('calOut').textContent = 'Load the standard sheet first.'; return; }
+  busy(() => {
+    // calibrate with the absolute ξ settings so the grain selection is the current one
+    const r = JSON.parse(F.calibrate_xi(+$('stdAge').value, +$('stdErr').value));
+    $('xi_cal').value = r.xi.toFixed(2);
+    $('xi_err').value = r.xi_rel.toFixed(2);
+    $('calOut').innerHTML = `${esc(r.sheet)}: ξ = ${r.xi.toFixed(2)} ± ${r.xi_se.toFixed(2)} (${r.xi_rel.toFixed(1)}%, n = ${r.n}, disp. ${r.disp.toFixed(1)}%); equivalent R = ${r.R_equiv_um.toFixed(3)} µm with your q, d, λf. The ξ uncertainty was copied to “ξ syst. error”.`;
+    onCfg();
+  });
+});
+
+// ------------------------------------------------------------------ HeFTy / QTQt
+$('xHeftyAge').addEventListener('click', () => busy(() => download(`${fileBase()}_HeFTy_age.txt`, JSON.parse(F.hefty_files(metaJSON())).age, 'text/plain', false)));
+$('xHeftyLen').addEventListener('click', () => busy(() => {
+  const t = JSON.parse(F.hefty_files(metaJSON())).lengths;
+  if (!t) throw new Error('No track lengths in this sample.');
+  download(`${fileBase()}_HeFTy_lengths.txt`, t, 'text/plain', false);
+}));
+$('xQtqtAge').addEventListener('click', () => busy(() => download(`${fileBase()}_QTQt_ages.txt`, JSON.parse(F.qtqt_paste(metaJSON())).ages, 'text/plain', false)));
+$('xQtqtLen').addEventListener('click', () => busy(() => {
+  const t = JSON.parse(F.qtqt_paste(metaJSON())).lengths;
+  if (!t) throw new Error('No track lengths in this sample.');
+  download(`${fileBase()}_QTQt_lengths.txt`, t, 'text/plain', false);
+}));
 
 // ------------------------------------------------------------------ start
 fillSelects();

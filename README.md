@@ -64,7 +64,7 @@ So the method is right for LA-ICP-MS data. The problems are in the implementatio
 | 6 | The template's columns are `U_2std`/`Th_2std`/`Sm_2std` but the code reads `U_2SE` etc. | `KeyError` with the current Blank Sheet. If “2std” really is 2SD of the signal rather than 2SE, every single-grain error is overstated | Either name is accepted. A setting says whether the column is 2SE (halved) or 1SE |
 | 7 | “Equivalent to IsoplotR ζ” printed ξ·2·10⁶ | IsoplotR works in Ma with U in ppm and A in µm², so ζ = 200·ξ ≈ 4.335·10⁵ for the default constants. The printed value is wrong (display only). In IsoplotR, enter the U errors as 2σ (`ierr = 2`) | Correct value shown and written to the Variables sheet |
 | 8 | The length histogram edges `[0,1,2,4,5,…]` miss 3 µm. `lengths_summary[3]` and `[4]` both return the (2,4] bin. `Bad?` lengths are not excluded, and “Var” is actually the SE | The 2–3 and 3–4 µm counts are wrong (double counted) | 1 µm bins from 0–20 µm. Lengths marked bad can be left out. Labelled SE |
-| 9 | rmr0 from Dpar is not capped | Ketcham 2007 gives rmr0 > 0.84 for Dpar < 1.60 µm (5.5 M), and Carlson/Ketcham 1999 for Dpar < 1.75 µm | Capped at 0.84 (switchable) |
+| 9 | rmr0 from Dpar is not capped | **Correction:** an earlier version of this review called this an error. Ketcham et al. (1999, Fig. 7b) and (2007b, Fig. 6b) both draw their Dpar curves above 0.84 for small Dpar (≈0.85–0.86 at 1.5 µm), and fitted rmr0 reaches 0.857 (HS apatite, 2007b Table 5a), so the uncapped values are as published | Uncapped by default; an optional 0.84 cap remains |
 | 10 | eU error adds the U, Th and Sm errors linearly | Overstates the eU error | Added in quadrature |
 | 11 | The `g` (geometry) widget is never used in ξ | None (misleading) | Removed |
 | 12 | `prelim_age` raises `NameError` if the Th or Sm column is empty | Crash | Missing Th or Sm are treated as 0 for eU |
@@ -85,12 +85,34 @@ Single-grain ages agree to machine precision. The only difference from IsoplotR 
 
 IsoplotR's built-in *absolute* ζ for apatite (format 3) uses L = 16.2 µm, d = 3.22, λf = 8.5·10⁻¹⁷ and the total-U correction. It gives ζ = 3.862·10⁵, about 11% lower than 200·ξ, so ages about 10% younger (OKU-22: 529.9 Ma). That gap comes from the choice of constants, mostly R = 7.17 µm against L/2 = 8.1 µm. Neither is an error. This is why a check against Durango (31.44 Ma) matters.
 
+### What the core literature adds (papers reviewed 30 Nov 2026)
+
+Implemented from the papers:
+
+- **ξ calibration on an age standard** (Vermeesch 2017; IsoplotR `set.zeta`): Ages tab → “ξ from: age standard”. Load your Durango sheet, enter 31.44 ± 0.09 Ma (1σ), click calibrate; the value is kept for unknowns and its uncertainty is used as the ξ systematic error. This removes the R/q/λf/U-standard bias that otherwise has to be assumed.
+- **Lab-calibrated initial length** (Ketcham et al. 2009): R = l0/2 with l0 = L0<sub>lab</sub> + 0.283·(Dpar − Dpar<sub>ref</sub>), i.e. your own induced L0 on a reference apatite shifted with the Carlson et al. (1999) slope. With 14.34 µm (= 2 × 7.17) at your Durango Dpar this keeps the lab calibration but lets R vary with kinetics, instead of adopting Carlson's absolute l0 (which makes ages ~10% younger).
+- **Minimum age model** (Galbraith 2005 §6.11; port of IsoplotR `min_age_model`, 3 parameters), checked against SciPy's L-BFGS-B on the same likelihood (identical optimum).
+- **BIC caution** (Vermeesch 2018): automatic peak counts grow with n; a fixed k or the minimum age model is preferred.
+- **Radial centre for linear / square-root plots** = weighted mean (Galbraith 1990; RadialPlotter Eq. 4); log keeps the central age (IsoplotR). The arcsine transformation needs real induced counts, so it is not offered for LA-ICP-MS (IsoplotR also restricts it to EDM).
+- **HeFTy import files** (HeFTy 1.8 manual A.4/A.5): LAICPMS-ratio age file ([U] as Pcorr, ζ = 2ξ) and length/angle/Dpar file; Dpar converted to 5.5 M because HeFTy's Dpar calibration is only valid for 5.5 M, 20 s, 21 °C (manual §3.2.2). The ζ = 2ξ equivalence is inferred from the manual's example (≈34.5 Ma), so check one sample in HeFTy.
+- **QTQt paste blocks** (QTQt 5.4 guide p.11–12): “Ns age 1σ Dpar” and “length angle Dpar”; QTQt's own *Convert ICPMS to Ni_eq*. QTQt's etchant default is 5 M (code 1) – choose 5.5 M (code 0) for Melbourne data.
+
+Validation against published results:
+
+- **Vermeesch (2017) data set 2** (Durango + Mount Dromedary, ζ = 342 ± 23): 2-component log mixture gives 31.15 ± 2.27 and 102.9 ± 8.0 Ma (ζ error added in quadrature) vs published 31.3 ± 2.3 and 104.4 ± 8.1 Ma; BIC selects k = 2.
+- **Mixture-model uncertainties** equal the inverse numerical Hessian of the log-likelihood to all printed digits.
+- **c-axis projection**: Ketcham et al. (2007a) Fig. 5 contours reproduced only with s₀ = (π/2)/exp(l<sub>c,alr</sub>s₁).
+
+Confirmed, no change needed: zero-track handling (Vermeesch 2017 Eqs. 14–18); χ² on internal errors only (Vermeesch 2017 §6); Dpar 5.0 → 5.5 M conversion (Ketcham et al. 2007b); eCl inversions of Ketcham et al. (1999, Fig. 7a) and (2007b, Fig. 6a); l0(Dpar) = Carlson et al. (1999) Eqs. 1–2.
+
+Noted, not implemented: multi-spot U averaging (Vermeesch 2017 Eqs. 9–13; the template has one U per grain); the paper's pooled age uses the area-weighted log-mean U (Eq. 19) while IsoplotR's code (and this app) use the arithmetic area-weighted mean – the difference is small; rmr0 from full EMP composition (Ketcham et al. 2007b Eq. 11, needs Ketcham 2015 stoichiometry, which needs a full analysis rather than Cl wt% alone). The remaining papers ((U-Th)/He averaging and HelioPlot, α-emitting inclusions, zircon damage, HeFTy vs QTQt, AFTSolve, transdimensional inversion) concern other systems or thermal-history modelling and don't change these calculations.
+
 ### Other methods worth considering
 
 - **ζ calibration against an age standard.** Instead of an absolute ξ (R, q, λf and the U standard all carry bias), IsoplotR can fit ζ<sub>icp</sub> to Durango or Fish Canyon grains (`set.zeta`). Calibrating ξ against your Durango measurements would remove that systematic bias. Until then, the optional “ξ syst. error (%)” adds it to the pooled and central age errors.
 - **Several laser spots per grain.** IsoplotR averages the log-U of multiple spots and scales the variance by spot area over counted area (`get_UsU`). The template has one U per grain. If you start using several spots, this is worth adding.
 - **Low-track grains.** The log-age random-effects model treats ln t as Gaussian with s² = 1/Ns + (σU/U)², which is poor for grains with only a few tracks. Vermeesch (2017) applies the EDM-equivalent counts only to zero-track grains, and that is what IsoplotR and this app do. For very low-ρs samples, a useful check is to put every grain into EDM-equivalent counts and use Galbraith's binomial central age.
-- **c-axis projection** (added): Ketcham et al. (2007a) Eqs. 1a, 1b and 2 with Table 1 parameters (Carlson 1999 for 5.5 M HNO₃, Barbarand 2003 analyst 1 for 5.0 M; analyst 3 selectable). The paper prints s₀ = π/exp(l<sub>c,alr</sub>s₁); its Fig. 5 model contours (bends at ≈30° and ≈49° for l<sub>c</sub> = 10 and 11 µm, analyst 1) and the stated onset of accelerated length reduction at l<sub>c</sub> ≈ 13 µm only match **π/2**, which is what is used. Each track is projected to the l<sub>c</sub> whose model curve passes through (l, φ).
+- **c-axis projection** (added; see also the literature section above): Ketcham et al. (2007a) Eqs. 1a, 1b and 2 with Table 1 parameters (Carlson 1999 for 5.5 M HNO₃, Barbarand 2003 analyst 1 for 5.0 M; analyst 3 selectable). The paper prints s₀ = π/exp(l<sub>c,alr</sub>s₁); its Fig. 5 model contours (bends at ≈30° and ≈49° for l<sub>c</sub> = 10 and 11 µm, analyst 1) and the stated onset of accelerated length reduction at l<sub>c</sub> ≈ 13 µm only match **π/2**, which is what is used. Each track is projected to the l<sub>c</sub> whose model curve passes through (l, φ).
 - **Initial length from Dpar** (added): Carlson et al. (1999) Eqs. 1–2, l0,m = 15.63 + 0.283·Dpar and l0,c,mod = 16.10 + 0.205·Dpar (µm), calibrated on 15 apatites etched 20 s in 5.5 M HNO₃ at 21 °C. There is no 5.0 M version; 5.0 M Dpar is converted to its 5.5 M equivalent (0.9231·Dpar + 0.2515) first. Using R = l0/2 instead of 7.17 µm makes ages ~10% younger for Dpar ≈ 1.4 µm. Note Carlson et al. measured TINTs and Cf-irradiated their Durango etch series, and their Durango points sit above Eq. 1 (their Fig. 2), so l0 from this calibration is longer than the 14.34 µm (2 × 7.17) the lab uses.
 - **Not included yet:** the minimum age model.
 

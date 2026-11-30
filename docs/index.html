@@ -6,8 +6,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FT Age Calculator – LA-ICP-MS fission-track ages in the browser</title>
   <meta name="description" content="Calculate LA-ICP-MS fission-track single-grain, pooled and central ages, with radial plots, age distributions and track lengths, using Python and matplotlib in your browser. Your data never leaves your computer.">
-  <link rel="stylesheet" href="style.css?v=8">
-  <link rel="stylesheet" href="ftac.css?v=8">
+  <link rel="stylesheet" href="style.css?v=9">
+  <link rel="stylesheet" href="ftac.css?v=9">
   <script src="https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.js"></script>
 </head>
 <body>
@@ -125,7 +125,13 @@
                 <option value="fixed">fixed value (below)</option>
                 <option value="dpar_grain">Dpar, each grain: R = l0/2</option>
                 <option value="dpar_mean">Dpar, sample mean: R = l0/2</option>
+                <option value="dpar_lab">Dpar + your lab's L0 (Ketcham 2009): R = l0/2</option>
               </select></div>
+            <div id="labL0" hidden>
+              <div class="row"><label for="L0_ref" title="Your induced-track mean length measured blind on a reference apatite (e.g. Durango), same etching">Lab L0 (µm)</label><input type="number" id="L0_ref" data-cfg value="14.34" step="0.01"></div>
+              <div class="row"><label for="Dpar_ref" title="Dpar of that reference apatite, measured by you">at Dpar (µm)</label><input type="number" id="Dpar_ref" data-cfg value="1.91" step="0.01"></div>
+              <p class="hint">l0 = L0 + 0.283·(Dpar − Dpar<sub>ref</sub>) (Ketcham et al. 2009, using the Carlson et al. 1999 slope). 14.34 µm = 2 × 7.17 µm; set Dpar<sub>ref</sub> to your own Durango Dpar.</p>
+            </div>
             <div class="row"><label for="R" title="Etchable range of one fission fragment, ≈ half the unannealed confined track length. 7.17 µm (Durango) is the Melbourne default; 7.5 µm Fish Canyon">R (µm)</label>
               <input type="number" id="R" data-cfg step="0.01" value="7.17"></div>
             <div class="row"><label for="Rpreset"></label>
@@ -138,6 +144,15 @@
             <div class="row"><label for="lf">λf (1/yr)</label><input type="text" id="lf" data-cfg value="8.52e-17"></div>
             <div class="row"><label for="No">N₀ (1/mol)</label><input type="text" id="No" data-cfg value="6.0221409e23"></div>
             <p class="hint" id="rHint" hidden>l0 = 15.63 + 0.283·Dpar µm (Carlson et al. 1999, Eq. 1; 5.5 M HNO₃, 20 s, 21 °C). 5.0 M Dpar is first converted to its 5.5 M equivalent (0.9231·Dpar + 0.2515); there is no separate 5.0 M calibration. Grains without Dpar use the sample mean.</p>
+            <div class="row"><label for="xi_mode" title="Absolute: ξ from R, q, d, λf, M. Calibrated: ξ fitted to an age standard (IsoplotR set.zeta)">ξ from</label>
+              <select id="xi_mode" data-cfg><option value="absolute">constants (absolute)</option><option value="calibrated">age standard (calibrated)</option></select></div>
+            <div id="calBox" hidden>
+              <div class="row"><label for="xi_cal">Calibrated ξ</label><input type="number" id="xi_cal" data-cfg step="0.1" placeholder="yr cm² ppm"></div>
+              <div class="row"><label for="stdAge">Standard age (Ma)</label><input type="number" id="stdAge" value="31.44" step="0.01"></div>
+              <div class="row"><label for="stdErr">± 1σ (Ma)</label><input type="number" id="stdErr" value="0.09" step="0.01"></div>
+              <button type="button" class="ghost small" id="calBtn">Calibrate ξ using the current sheet as the standard</button>
+              <p class="hint" id="calOut">Load your Durango (or other standard) sheet, set its age, and click. The value is kept when you switch to unknowns. Durango 31.44 ± 0.18 Ma (2σ; McDowell et al. 2005).</p>
+            </div>
             <div class="xi" id="xiOut"></div>
             <button type="button" class="ghost small" id="constReset">Reset constants</button>
           </details>
@@ -148,7 +163,7 @@
               <select id="etchant" data-cfg><option>5M HNO3</option><option selected>5.5M HNO3</option><option>6M HCl</option><option>KOH-NaOH</option><option>Other</option></select></div>
             <div class="row"><label for="rmr0model">rmr0 from Dpar</label>
               <select id="rmr0model" data-cfg><option value="2007">Ketcham et al. 2007</option><option value="1999">Carlson/Ketcham 1999</option></select></div>
-            <label class="check"><input type="checkbox" id="cap084" data-cfg checked> Cap rmr0 at 0.84 (Dpar below the calibrated range)</label>
+            <label class="check"><input type="checkbox" id="cap084" data-cfg> Cap rmr0 at 0.84 (not in Ketcham 1999/2007; their curves exceed 0.84 for small Dpar)</label>
             <div class="row"><label for="eclmodel">eCl from rmr0</label>
               <select id="eclmodel" data-cfg><option value="2007">Ketcham et al. 2007</option><option value="1999">Ketcham/Carlson 1999</option></select></div>
             <p class="hint">rmr0 estimates from Dpar only apply to 5 M or 5.5 M HNO₃ etching.</p>
@@ -206,9 +221,9 @@
             <div class="row"><label for="rtrans">Transformation</label>
               <select id="rtrans" data-plot><option value="log">log (central age, default)</option><option value="sqrt">square root</option><option value="linear">linear</option></select></div>
             <div class="row"><label for="mix" title="Discrete mixture of normal components fitted in the chosen transformation (Galbraith &amp; Green 1990; IsoplotR's algorithm). Auto picks k by BIC.">Mixture model</label>
-              <select id="mix" data-plot><option value="0">none</option><option value="auto">auto (BIC, up to 4)</option><option value="2">2 components</option><option value="3">3 components</option><option value="4">4 components</option></select></div>
+              <select id="mix" data-plot><option value="0">none</option><option value="min">minimum age model (3-parameter)</option><option value="auto">auto (BIC, up to 4) – use with caution</option><option value="2">2 components</option><option value="3">3 components</option><option value="4">4 components</option></select></div>
             <label class="check"><input type="checkbox" id="mix_color" data-plot checked> Colour grains by their most likely peak</label>
-            <p class="hint">Hover a grain to project its age onto the arc.</p>
+            <p class="hint">Hover a grain to project its age onto the arc. BIC picks more peaks as n grows (Vermeesch 2018), so prefer a fixed k chosen on geological grounds; for the youngest population use the minimum age model (Galbraith 2005).</p>
           </details>
 
           <details class="sec" open data-for="scatter">
@@ -323,6 +338,17 @@
             </div>
           </details>
           <details class="sec" open>
+            <summary>HeFTy &amp; QTQt</summary>
+            <div class="exlist">
+              <button type="button" class="ghost" id="xHeftyAge" disabled>HeFTy age file (.txt)</button>
+              <button type="button" class="ghost" id="xHeftyLen" disabled>HeFTy length file (.txt)</button>
+              <span class="hint">HeFTy 1.8 import format (manual A.4/A.5): “LAICPMS ratio” zeta mode with [U] (ppm) as Pcorr and ζ = 2ξ; lengths with angle and Dpar (5.0 M Dpar converted to 5.5 M, as HeFTy's calibration expects). Check one sample's age in HeFTy the first time.</span>
+              <button type="button" class="ghost" id="xQtqtAge" disabled>QTQt ages paste block (.txt)</button>
+              <button type="button" class="ghost" id="xQtqtLen" disabled>QTQt lengths paste block (.txt)</button>
+              <span class="hint">QTQt 5.4 paste format: “Ns age 1σ Dpar” and “length angle Dpar”; tick “Convert ICPMS to Ni_eq”. Set the etchant in QTQt (5.5 M = Donelick).</span>
+            </div>
+          </details>
+          <details class="sec" open>
             <summary>All samples</summary>
             <p class="hint">One row per sheet (as <code>pooled_age_summary.csv</code>). Each sheet uses the grains you selected for it, or leaves out “Bad? = Yes” grains if you haven't opened it.</p>
             <button type="button" class="ghost" id="xBatch" disabled>All samples in this workbook (.csv)</button>
@@ -393,6 +419,6 @@
     <a href="https://github.com/malcmcmreal/Fission-Track-Age-Calculator">source on GitHub</a> ·
     runs on <a href="https://pyodide.org">Pyodide</a>, styled after <a href="https://malcmcmreal.github.io/sciplot/">SciPlot</a>
   </footer>
-  <script src="app.js?v=8"></script>
+  <script src="app.js?v=9"></script>
 </body>
 </html>
