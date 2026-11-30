@@ -6,8 +6,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FT Age Calculator – LA-ICP-MS fission-track ages in the browser</title>
   <meta name="description" content="Calculate LA-ICP-MS fission-track single-grain, pooled and central ages, with radial plots, age distributions and track lengths, using Python and matplotlib in your browser. Your data never leaves your computer.">
-  <link rel="stylesheet" href="style.css?v=7">
-  <link rel="stylesheet" href="ftac.css?v=7">
+  <link rel="stylesheet" href="style.css?v=8">
+  <link rel="stylesheet" href="ftac.css?v=8">
   <script src="https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.js"></script>
 </head>
 <body>
@@ -241,7 +241,7 @@
             <div class="row"><label for="lcvar">Colour bins by</label>
               <select id="lcvar" data-plot><option value="none">single colour</option><option value="ldpar">Dpar</option><option value="cang">angle to c-axis</option><option value="rmr0D">rmr0 from Dpar</option><option value="zdepth">z-depth</option></select></div>
             <div class="row"><label for="lcmap">Bin colour map</label>
-              <select id="lcmap" data-plot><option>viridis</option><option>plasma</option><option>cividis</option><option>coolwarm</option><option>RdYlBu_r</option><option>PiYG</option><option>turbo</option></select></div>
+              <select id="lcmap" data-plot><option>coolwarm</option><option>viridis</option><option>plasma</option><option>cividis</option><option>RdYlBu_r</option><option>PiYG</option><option>turbo</option></select></div>
             <label class="check"><input type="checkbox" id="lkde" data-plot checked> KDE over the histograms</label>
             <div class="row"><label for="lkde_bw" title="0 = Silverman's rule">KDE bandwidth (µm)</label><input type="number" id="lkde_bw" data-plot value="0" min="0" step="0.05"></div>
             <div class="checks4">
@@ -393,6 +393,6 @@
     <a href="https://github.com/malcmcmreal/Fission-Track-Age-Calculator">source on GitHub</a> ·
     runs on <a href="https://pyodide.org">Pyodide</a>, styled after <a href="https://malcmcmreal.github.io/sciplot/">SciPlot</a>
   </footer>
-  <script src="app.js?v=7"></script>
+  <script src="app.js?v=8"></script>
 </body>
 </html>

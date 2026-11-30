@@ -841,7 +841,7 @@ def _plot_summary(fig, R, p, pts):
     _var_panel(fig.add_subplot(spec[0, 2]), k, p, p.get("rvar1", "eU"), pts, "b", logy=p.get("rlog1", True))
     if rows == 2:
         pp = dict(p)
-        pp["cmap"] = p.get("cmap2", "PiYG")
+        pp["cmap"] = p.get("cmap2", "coolwarm")
         _ages_panel(fig.add_subplot(spec[1, 0]), fig.add_subplot(spec[1, 1]), k, S, pp, v2, removed, pts, "c")
         rv2 = p.get("rvar2", "auto")
         _var_panel(fig.add_subplot(spec[1, 2]), k, p, v2 if rv2 == "auto" else rv2, pts, "d", logy=False)
@@ -1109,7 +1109,7 @@ def _len_hist(fig, ax, vals, p, color, title, xlabel, stats_txt, mean, sd, cvals
         idx = np.clip(np.digitize(v, edges) - 1, 0, len(edges) - 2)
         means = np.array([np.nanmean(cv[idx == i]) if np.any((idx == i) & np.isfinite(cv)) else np.nan
                           for i in range(len(edges) - 1)])
-        cmap = plt.get_cmap(p.get("lcmap", "viridis")).copy()
+        cmap = plt.get_cmap(p.get("lcmap", "coolwarm")).copy()
         cmap.set_bad("0.83")
         fin = cv[np.isfinite(cv)]
         norm = matplotlib.colors.Normalize(fin.min(), fin.max() if fin.max() > fin.min() else fin.min() + 1e-9)
@@ -1149,7 +1149,7 @@ def _len_angle(fig, ax, L, ycol, p, ylabel, title, flat=None, pts=None):
     lab = LVARS[lvar][0] if lvar in LVARS and lvar != "cang" else "Dpar (µm)"
     cv = L[key].astype(float) if key in L else pd.Series(np.nan, index=L.index)
     sc = ax.scatter(L["cang"], L[ycol], c=cv if cv.notna().any() else "0.5",
-                    cmap=p.get("lcmap", "viridis") if lvar in LVARS else p.get("cmap", "coolwarm"),
+                    cmap=p.get("lcmap", "coolwarm") if lvar in LVARS else p.get("cmap", "coolwarm"),
                     s=30, edgecolor="k", lw=0.4)
     if cv.notna().any():
         fig.colorbar(sc, ax=ax).set_label(lab)

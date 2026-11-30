@@ -1,7 +1,7 @@
 // FT Age Calculator front end. The maths and figures live in ftcalc.py (run by Pyodide);
 // this file handles the controls, file loading, the results/table and the clickable figure.
 
-const PY_VERSION = 7;              // bump with ?v= in index.html when ftcalc.py changes
+const PY_VERSION = 8;              // bump with ?v= in index.html when ftcalc.py changes
 const LS_KEY = 'ftac-settings-v1';
 const LS_META = 'ftac-meta-defaults';
 const $ = (id) => document.getElementById(id);
@@ -98,7 +98,7 @@ function getPlot() {
 }
 function saveSettings() {
   try {
-    const s = { kind, tab: curTab(), cfg: {}, plot: {}, mineral: document.querySelector('#mineralSeg .on')?.dataset.min };
+    const s = { cmapv2: true, kind, tab: curTab(), cfg: {}, plot: {}, mineral: document.querySelector('#mineralSeg .on')?.dataset.min };
     cfgEls().forEach((el) => { s.cfg[el.id] = val(el); });
     plotEls().forEach((el) => { s.plot[el.id] = val(el); });
     localStorage.setItem(LS_KEY, JSON.stringify(s));
@@ -113,6 +113,7 @@ function loadSettings() {
   try { s = JSON.parse(localStorage.getItem(LS_KEY) || 'null'); } catch (e) { s = null; }
   if (!s) return;
   Object.entries(s.cfg || {}).forEach(([k, v]) => { const el = $(k); if (el) setVal(el, v); });
+  if (!s.cmapv2) { if (s.plot) { s.plot.cmap = 'coolwarm'; s.plot.cmap2 = 'coolwarm'; s.plot.lcmap = 'coolwarm'; } }   // coolwarm is now the default everywhere
   Object.entries(s.plot || {}).forEach(([k, v]) => { const el = $(k); if (el) setVal(el, v); });
   if (+$('R').value > 0 && +$('R').value < 0.05) $('R').value = +(+$('R').value * 1e4).toFixed(4);  // old cm setting → µm
   if (s.mineral) setMineralBtn(s.mineral);
@@ -147,7 +148,7 @@ function fillSelects() {
   });
   ['cmap', 'cmap2'].forEach((id) => { $(id).innerHTML = CMAPS.map((c) => `<option>${c}</option>`).join(''); });
   $('cvar1').value = 'eU'; $('cvar2').value = 'auto'; $('rvar1').value = 'eU'; $('rvar2').value = 'auto';
-  $('xvar').value = 'eU'; $('yvar').value = 'age'; $('cmap').value = 'coolwarm'; $('cmap2').value = 'PiYG';
+  $('xvar').value = 'eU'; $('yvar').value = 'age'; $('cmap').value = 'coolwarm'; $('cmap2').value = 'coolwarm'; $('lcmap').value = 'coolwarm';
 }
 
 // ------------------------------------------------------------------ constants / mineral
