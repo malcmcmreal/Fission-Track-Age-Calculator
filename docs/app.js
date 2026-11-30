@@ -1,7 +1,7 @@
 // FT Age Calculator front end. The maths and figures live in ftcalc.py (run by Pyodide);
 // this file handles the controls, file loading, the results/table and the clickable figure.
 
-const PY_VERSION = 3;              // bump with ?v= in index.html when ftcalc.py changes
+const PY_VERSION = 4;              // bump with ?v= in index.html when ftcalc.py changes
 const LS_KEY = 'ftac-settings-v1';
 const LS_META = 'ftac-meta-defaults';
 const $ = (id) => document.getElementById(id);
@@ -161,8 +161,9 @@ $('constReset').addEventListener('click', () => {
   setMineralBtn('Apatite'); onCfg();
 });
 function xiText(c) {
-  const xi = c.M / (c.lf * c.No * c.d * c.R * c.q * 1e-6);
-  return { xi, html: `ξ = ${xi.toExponential(4)} yr cm² ppm<br>ζ for IsoplotR (U in ppm, A in µm²) = ${(2e8 * xi).toExponential(4)}` };
+  const M = c.u_total ? 238.02891 * (1 + 137.818) / 137.818 : c.M;
+  const xi = M / (c.lf * c.No * c.d * c.R * c.q * 1e-6);
+  return { xi, html: `ξ = ${xi.toExponential(4)} yr cm² ppm<br>IsoplotR ζ (ppm, µm², Ma) = ${(200 * xi).toExponential(4)}<br><span class="hint">enter U errors as 2σ (ierr = 2)</span>` };
 }
 
 // ------------------------------------------------------------------ loading

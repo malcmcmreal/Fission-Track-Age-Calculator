@@ -6,8 +6,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FT Age Calculator – LA-ICP-MS fission-track ages in the browser</title>
   <meta name="description" content="Calculate LA-ICP-MS fission-track single-grain, pooled and central ages, with radial plots, age distributions and track lengths, using Python and matplotlib in your browser. Your data never leaves your computer.">
-  <link rel="stylesheet" href="style.css?v=3">
-  <link rel="stylesheet" href="ftac.css?v=3">
+  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="ftac.css?v=4">
   <script src="https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.js"></script>
 </head>
 <body>
@@ -127,6 +127,7 @@
             <div class="row"><label for="q" title="Detection (etching + counting) efficiency">q (etch eff.)</label><input type="number" id="q" data-cfg step="0.01" value="0.93"></div>
             <div class="row"><label for="d">d (g/cm³)</label><input type="number" id="d" data-cfg step="0.01" value="3.21"></div>
             <div class="row"><label for="M">M ²³⁸U (g/mol)</label><input type="number" id="M" data-cfg step="0.001" value="238.051"></div>
+            <label class="check" title="[U] from NIST 612 calibration is total U; only 99.27% of U atoms are 238U. IsoplotR's absolute ζ includes this. Ages get ~0.72% older."><input type="checkbox" id="u_total" data-cfg> [U] is total U: count only ²³⁸U (M → 239.757, as IsoplotR)</label>
             <div class="row"><label for="ld">λd (1/yr)</label><input type="text" id="ld" data-cfg value="1.55125e-10"></div>
             <div class="row"><label for="lf">λf (1/yr)</label><input type="text" id="lf" data-cfg value="8.52e-17"></div>
             <div class="row"><label for="No">N₀ (1/mol)</label><input type="text" id="No" data-cfg value="6.0221409e23"></div>
@@ -343,6 +344,6 @@
     <a href="https://github.com/malcmcmreal/Fission-Track-Age-Calculator">source on GitHub</a> ·
     runs on <a href="https://pyodide.org">Pyodide</a>, styled after <a href="https://malcmcmreal.github.io/sciplot/">SciPlot</a>
   </footer>
-  <script src="app.js?v=3"></script>
+  <script src="app.js?v=4"></script>
 </body>
 </html>

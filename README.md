@@ -52,13 +52,28 @@ So the method is right for LA-ICP-MS data. The problems are in the implementatio
 | 4 | Pooled-age 1σ is a weighted scatter of the single-grain ages (`prelim_age` uses the mean age instead of the pooled age) | This is not a counting error. It mixes overdispersion into the pooled error (EX1: 12.0 Ma against 5.9 Ma) | Default is t·√(1/ΣNs + Σ(Aσᵤ)²/(ΣUA)²). The old method is an option |
 | 5 | For zero-track grains the reported ρs is set to ρᵢ | The table shows a ρs that is not a track density | ρs = Ns/A (0) |
 | 6 | The template's columns are `U_2std`/`Th_2std`/`Sm_2std` but the code reads `U_2SE` etc. | `KeyError` with the current Blank Sheet. If “2std” really is 2SD of the signal rather than 2SE, every single-grain error is overstated | Either name is accepted. A setting says whether the column is 2SE (halved) or 1SE |
-| 7 | “Equivalent to IsoplotR ζ” printed ξ·2·10⁶ | IsoplotR takes A in µm² and U in ppm, so ζ = 2·10⁸·ξ. The printed value is 100× too small (display only) | Correct value shown and written to the Variables sheet |
+| 7 | “Equivalent to IsoplotR ζ” printed ξ·2·10⁶ | IsoplotR works in Ma with U in ppm and A in µm², so ζ = 200·ξ ≈ 4.335·10⁵ for the default constants. The printed value is wrong (display only). In IsoplotR, enter the U errors as 2σ (`ierr = 2`) | Correct value shown and written to the Variables sheet |
 | 8 | The length histogram edges `[0,1,2,4,5,…]` miss 3 µm. `lengths_summary[3]` and `[4]` both return the (2,4] bin. `Bad?` lengths are not excluded, and “Var” is actually the SE | The 2–3 and 3–4 µm counts are wrong (double counted) | 1 µm bins from 0–20 µm. Lengths marked bad can be left out. Labelled SE |
 | 9 | rmr0 from Dpar is not capped | Ketcham 2007 gives rmr0 > 0.84 for Dpar < 1.60 µm (5.5 M), and Carlson/Ketcham 1999 for Dpar < 1.75 µm | Capped at 0.84 (switchable) |
 | 10 | eU error adds the U, Th and Sm errors linearly | Overstates the eU error | Added in quadrature |
 | 11 | The `g` (geometry) widget is never used in ξ | None (misleading) | Removed |
 | 12 | `prelim_age` raises `NameError` if the Th or Sm column is empty | Crash | Missing Th or Sm are treated as 0 for eU |
 | 13 | README typos: σ[t₀] had the bracket squared, and ρᵢ was written as (C_U/A)·σ² | Docs only (the code was right) | Fixed below |
+| 14 | ξ uses M(²³⁸U) = 238.051 with [U] from NIST 612, which is **total** U | Only 99.27% of U atoms are ²³⁸U. IsoplotR's absolute ζ uses M(U)·(1+²³⁸U/²³⁵U)/(²³⁸U/²³⁵U) = 239.757 g/mol. Ages are ~0.72% too young (OKU-22: 592.0 → 596.1 Ma) | Option “[U] is total U”, off by default so results match earlier work |
+
+### Check against IsoplotR on real data (OKU-21, -22, -23)
+
+These were calculated with U errors as 2SE, the `Bad? = Yes` grains having no area. They were compared with a line-by-line port of IsoplotR's `ICP_age`, `pooled_age`, `central.default` and `continuous_mixture`, using ζ = 200·ξ:
+
+| Sample | n | Central age (web app = IsoplotR = original notebook) | Dispersion | χ², P(χ²) | Pooled age: web app = IsoplotR | Pooled age: original notebook |
+|---|---|---|---|---|---|---|
+| OKU-21 | 33 | 664.73 ± 30.04 Ma | 20.3% | 87.0, 0.0% | 664.56 ± 17.65 Ma | 664.56 ± 28.60 Ma |
+| OKU-22 | 35 | 592.00 ± 16.54 Ma | 8.7% | 46.4, 7.7% | 588.22 ± 13.63 Ma | 588.22 ± 16.20 Ma |
+| OKU-23 | 32 | 481.01 ± 15.37 Ma | 8.9% | 50.5, 1.5% | 477.42 ± 12.70 Ma | 477.42 ± 17.49 Ma |
+
+Single-grain ages agree to machine precision. The only difference from IsoplotR is the original pooled-age 1σ (item 4).
+
+IsoplotR's built-in *absolute* ζ for apatite (format 3) uses L = 16.2 µm, d = 3.22, λf = 8.5·10⁻¹⁷ and the total-U correction. It gives ζ = 3.862·10⁵, about 11% lower than 200·ξ, so ages about 10% younger (OKU-22: 529.9 Ma). That gap comes from the choice of constants, mostly R = 7.17 µm against L/2 = 8.1 µm. Neither is an error. This is why a check against Durango (31.44 Ma) matters.
 
 ### Other methods worth considering
 

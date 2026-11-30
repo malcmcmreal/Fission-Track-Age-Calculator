@@ -24,7 +24,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib import gridspec as gs
 
-VERSION = "1.0"
+VERSION = "1.1"
 
 STATE = {"raw": {}, "sheets": [], "sheet": None, "grains": None, "lengths": None,
          "meta": {}, "res": None, "cfg": None}
@@ -38,7 +38,10 @@ DEFAULT_CFG = dict(R=7.17e-4, q=0.93, d=3.21, M=238.051, ld=1.55125e-10, lf=8.52
                    No=6.0221409e23, mineral="Apatite", uerr="2se", excluded=[],
                    etchant="5.5M HNO3", rmr0model="2007", eclmodel="2007", cap084=True,
                    pooled_err="poisson", ca_method="galbraith", xi_err=0.0,
-                   lbad_exclude=True, decimals=1)
+                   lbad_exclude=True, decimals=1, u_total=False)
+
+# ²³⁸U atoms per total-U mass: IsoplotR's absolute ζ uses M(U) × (1 + 238U/235U)/(238U/235U)
+U_NAT, U238_U235 = 238.02891, 137.818
 
 META_KEYS = ["Sample", "IGSN", "Analyst", "Collector", "Rock", "Country", "Region", "Lat",
              "Long", "Elevation", "Primary Std.", "Sec. Std.", "Mean Sec. Std.",
@@ -302,7 +305,10 @@ def select_sample(sheet):
 
 # --------------------------------------------------------------------------- calculation
 def xi_factor(c):
-    return c["M"] / (c["lf"] * c["No"] * c["d"] * c["R"] * c["q"] * 1e-6)
+    """ξ in yr cm² ppm. With u_total, [U] is treated as total U (as NIST 612 calibration gives) and only the
+    238U fraction is counted: M238 is replaced by M(U)·(1+R)/R = 239.757 g/mol (as IsoplotR does)."""
+    M = U_NAT * (1 + U238_U235) / U238_U235 if c.get("u_total") else c["M"]
+    return M / (c["lf"] * c["No"] * c["d"] * c["R"] * c["q"] * 1e-6)
 
 
 def rmr0_from_dpar(dpar, etchant, model, cap=True):
@@ -384,7 +390,7 @@ def compute(cfg_json):
 
     k = g[g["incl"]]
     n = len(k)
-    S = dict(n=n, xi=xi, zeta_isoplotr=2e8 * xi, n_total=len(g))
+    S = dict(n=n, xi=xi, zeta_isoplotr=200 * xi, n_total=len(g))
     rel_xi = c["xi_err"] / 100.0
     if n:
         ns_tot = k["ns"].sum()
@@ -581,7 +587,7 @@ def _var_panel(ax, k, p, var, pts, tag, logy=False):
     if len(yy):
         m, s = yy.mean(), yy.std(ddof=0)
         if var == "Dpar":
-            s = k["dpar_sd"].mean()
+            s = k.loc[np.isfinite(y) & (k["dpar_sd"] > 0), "dpar_sd"].mean()
         ax.axhspan(m - s, m + s, alpha=0.2, color="cornflowerblue")
         fmt = ".3f" if var in ("eCl", "rmr0", "rmr0D") else ".2f"
         ax.text(0.01, 0.98, f"mean {lab}: {m:{fmt}} ± {s:{fmt}}", transform=ax.transAxes, ha="left", va="top",
@@ -1095,23 +1101,24 @@ def summary_xlsx(meta_json="{}"):
         df[24] = pd.Series(cnts).reindex(range(nrow)).fillna("")
 
     var = pd.DataFrame({
-        "Variable": ["M[238U]", "N₀", "d", "R", "q", "λd", "λf", "____", "ξ", "ζ (IsoplotR, ppm & µm²)"],
+        "Variable": ["M[238U]", "N₀", "d", "R", "q", "λd", "λf", "____", "ξ", "ζ (IsoplotR: ppm, µm², Ma)"],
         "Value": [c["M"], c["No"], c["d"], f"{c['R']:.3e}", c["q"], c["ld"], c["lf"], "", f"{S['xi']:.4e}", f"{S['zeta_isoplotr']:.4e}"],
-        "Unit": ["g/mol", "1/mol", "g/cm³", "cm", "—", "1/yr", "1/yr", "", "yr cm² ppm", "yr µm² ppm"],
+        "Unit": ["g/mol", "1/mol", "g/cm³", "cm", "—", "1/yr", "1/yr", "", "yr cm² ppm", "Ma µm² ppm"],
         "Comment": ["Molar mass 238U", "Avogadro's number", "Mineral density",
                     "Etchable range of one fission fragment (≈ half the unannealed confined track length)",
                     "Detection (etching/counting) efficiency", "Total 238U decay constant", "238U spontaneous fission decay constant",
                     "", "Aggregate factor ξ = M238U/(λf·N₀·d·R·q·1e-6) (Hasebe et al., 2004)",
-                    "Equivalent ζ for IsoplotR LA-ICP-MS input with U in ppm and area in µm² (ζ = 2·10⁸·ξ)"],
+                    "ζ to enter in IsoplotR (LA-ICP-MS, U in ppm, A in µm², ages in Ma; U errors as 2σ → ierr=2): ζ = 200·ξ"],
     })
     notes = pd.DataFrame({"Setting": [
         "Central age method", "Pooled age 1σ", "U uncertainty column", "ξ systematic error (%)", "rmr0 from Dpar",
-        "rmr0 capped at 0.84", "eCl model", "Lengths marked Bad? excluded", "Calculator version", "Created"],
+        "rmr0 capped at 0.84", "eCl model", "Lengths marked Bad? excluded", "[U] treated as total U (238U abundance)",
+        "Calculator version", "Created"],
         "Value": [
         "Galbraith (2005) eq. 6.9 (as IsoplotR)" if c["ca_method"] != "legacy" else "Legacy Newton–Raphson (original sheet)",
         "Poisson ΣNs + U errors" if c["pooled_err"] == "poisson" else "Legacy weighted scatter of single-grain ages",
         "2SE (halved)" if c["uerr"] == "2se" else "1SE", c["xi_err"], f"{c['etchant']}, {ref07}", c["cap084"],
-        f"Ketcham {c['eclmodel']}", c["lbad_exclude"], VERSION, _dt.datetime.now().strftime("%Y-%m-%d %H:%M")]})
+        f"Ketcham {c['eclmodel']}", c["lbad_exclude"], bool(c.get("u_total")), VERSION, _dt.datetime.now().strftime("%Y-%m-%d %H:%M")]})
 
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="xlsxwriter",
