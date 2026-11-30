@@ -137,7 +137,7 @@
             <div class="row"><label for="ld">λd (1/yr)</label><input type="text" id="ld" data-cfg value="1.55125e-10"></div>
             <div class="row"><label for="lf">λf (1/yr)</label><input type="text" id="lf" data-cfg value="8.52e-17"></div>
             <div class="row"><label for="No">N₀ (1/mol)</label><input type="text" id="No" data-cfg value="6.0221409e23"></div>
-            <p class="hint" id="rHint" hidden>l0 = 15.63 + 0.283·Dpar µm (5.5 M HNO₃ calibration of Carlson et al. 1999, as used by HeFTy/pyFTracks; 5 M Dpar converted first). Grains without Dpar use the sample mean.</p>
+            <p class="hint" id="rHint" hidden>l0 = 15.63 + 0.283·Dpar µm (Carlson et al. 1999, Eq. 1; 5.5 M HNO₃, 20 s, 21 °C). 5.0 M Dpar is first converted to its 5.5 M equivalent (0.9231·Dpar + 0.2515); there is no separate 5.0 M calibration. Grains without Dpar use the sample mean.</p>
             <div class="xi" id="xiOut"></div>
             <button type="button" class="ghost small" id="constReset">Reset constants</button>
           </details>

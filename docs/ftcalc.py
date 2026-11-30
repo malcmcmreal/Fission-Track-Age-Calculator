@@ -507,9 +507,9 @@ def caxis_project(lengths, angles_deg, key="C1999"):
 
 
 def l0_from_dpar(dpar, etchant, projected=False):
-    """Initial (unannealed) mean track length from Dpar, 5.5 M HNO3 calibration (Carlson et al. 1999; the
-    coefficients used by HeFTy/pyFTracks): l0 = 15.63 + 0.283·Dpar, lc0 = 16.10 + 0.205·Dpar (µm).
-    5.0 M Dpar is converted first with 0.9231·Dpar + 0.2515."""
+    """Initial (unannealed) mean track length from Dpar: Carlson et al. (1999, Am. Mineral. 84, 1213, Eqs. 1–2),
+    5.5 M HNO3 20 s 21 °C: l0,m = 15.63 + 0.283·Dpar, l0,c,mod = 16.10 + 0.205·Dpar (µm). No 5.0 M calibration
+    exists there, so 5.0 M Dpar is converted to its 5.5 M equivalent first (0.9231·Dpar + 0.2515)."""
     d = np.asarray(dpar, float)
     if etchant == "5M HNO3":
         d = 0.9231 * d + 0.2515
