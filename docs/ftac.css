@@ -76,11 +76,3 @@
 .tiles { grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); }
 .tile .k { text-transform: none; letter-spacing: 0.02em; font-size: 0.74rem; }
 
-.isofab { position: fixed; left: 1.1rem; bottom: 1.1rem; z-index: 50; }
-.isofab button { background: var(--accent); color: var(--accent-ink); border: 1px solid var(--link); box-shadow: 0 6px 22px rgba(0,0,0,0.45);
-  padding: 0.6rem 1rem; border-radius: 999px; font-weight: 600; font-size: 0.9rem; }
-.isofab button:hover { filter: brightness(1.12); }
-.isopanel { position: fixed; left: 1.1rem; bottom: 4.4rem; z-index: 51; width: min(420px, calc(100vw - 2.2rem)); background: var(--panel);
-  border: 1px solid var(--line); border-radius: 10px; padding: 0.8rem 1rem; box-shadow: 0 10px 34px rgba(0,0,0,0.55); font-size: 0.86rem; }
-.isopanel ol { margin: 0.5rem 0 0.6rem 1.1rem; padding: 0; line-height: 1.5; }
-.isohead { display: flex; justify-content: space-between; align-items: center; }

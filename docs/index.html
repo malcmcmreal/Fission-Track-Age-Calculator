@@ -6,8 +6,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FT Age Calculator – LA-ICP-MS fission-track ages in the browser</title>
   <meta name="description" content="Calculate LA-ICP-MS fission-track single-grain, pooled and central ages, with radial plots, age distributions and track lengths, using Python and matplotlib in your browser. Your data never leaves your computer.">
-  <link rel="stylesheet" href="style.css?v=5">
-  <link rel="stylesheet" href="ftac.css?v=5">
+  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="stylesheet" href="ftac.css?v=6">
   <script src="https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.js"></script>
 </head>
 <body>
@@ -348,29 +348,11 @@
       </details>
     </section>
   </main>
-  <div class="isofab" id="isoFab" hidden>
-    <button type="button" id="isoBtn" title="Open this sample in IsoplotR (LA-ICP-MS fission tracks), with errors, area and ζ converted">Open in IsoplotR ↗</button>
-  </div>
-  <div class="isopanel" id="isoPanel" hidden role="dialog" aria-labelledby="isoTitle">
-    <div class="isohead"><strong id="isoTitle">Sent to IsoplotR</strong><button type="button" class="ghost small" id="isoClose" aria-label="Close">✕</button></div>
-    <ol>
-      <li>IsoplotR opened in a new tab and <b id="isoFile">the session file</b> was downloaded.</li>
-      <li>In IsoplotR, click <b>Open</b> (bottom of the page) and choose that file.</li>
-      <li>Click <b>PLOT</b>. You get a radial plot with the central age; switch the plot type there for ages, KDE etc.</li>
-    </ol>
-    <div class="xi" id="isoInfo"></div>
-    <p class="hint">Browsers don't let one site fill in another site's page, so IsoplotR's own session file is the link. Excluded grains are marked in IsoplotR's <code>(omit)</code> column.</p>
-    <div class="actions">
-      <button type="button" class="ghost small" id="isoAgain">Download the file again</button>
-      <button type="button" class="ghost small" id="isoTab">Open IsoplotR again</button>
-      <button type="button" class="ghost small" id="isoCsv">CSV for R (read.data)</button>
-    </div>
-  </div>
   <footer>
     FT Age Calculator · M. McMillan, Melbourne Thermochronology, University of Melbourne ·
     <a href="https://github.com/malcmcmreal/Fission-Track-Age-Calculator">source on GitHub</a> ·
     runs on <a href="https://pyodide.org">Pyodide</a>, styled after <a href="https://malcmcmreal.github.io/sciplot/">SciPlot</a>
   </footer>
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>

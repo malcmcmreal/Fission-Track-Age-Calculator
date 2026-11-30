@@ -25,9 +25,9 @@ The web app (in [`docs/`](docs/)) is a browser version of the Simple GUI noteboo
    - CSVs of the single-grain ages, the lengths, and this sample's one-row pooled summary.
    - A `pooled_age_summary.csv` for every sample in the workbook.
    - An **IsoplotR session file** (`.json`) and an IsoplotR CSV for R (see below).
-7. **Open in IsoplotR** (button at the bottom left): opens [IsoplotR](https://isoplotr.es.ucl.ac.uk/) in a new tab and downloads the current sample as an IsoplotR session file. In IsoplotR, click **Open**, choose the file, then **PLOT**. Browsers don't allow one website to fill in another site's page, so the session file (IsoplotR's own Save/Open format) is the link. Everything is converted for you:
+7. **IsoplotR export** (Export tab): the current sample as an IsoplotR session file (`.json`). In IsoplotR (online or local GUI), click **Open**, choose the file, then **PLOT**. Everything is converted:
    - fission tracks, LA-ICP-MS (format 2), radial plot;
-   - U errors given at 2σ with `ierr = 2` (whatever the sheet's 2SE/1SE setting, the 1σ used here is doubled);
+   - U errors given at 2σ with `ierr = 2` (the 1σ used here is doubled, whatever the sheet's 2SE/1SE setting);
    - counted area cm² → µm²;
    - ζ = 200·ξ (IsoplotR works in Ma, µm² and ppm), with any ξ systematic error as its 2σ uncertainty;
    - spot size from the metadata (30 µm if blank);
