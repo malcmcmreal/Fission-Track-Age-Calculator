@@ -1,7 +1,7 @@
 // FT Age Calculator front end. The maths and figures live in ftcalc.py (run by Pyodide);
 // this file handles the controls, file loading, the results/table and the clickable figure.
 
-const PY_VERSION = 11;              // bump with ?v= in index.html when ftcalc.py changes
+const PY_VERSION = 13;              // bump with ?v= in index.html when ftcalc.py changes
 const LS_KEY = 'ftac-settings-v1';
 const LS_META = 'ftac-meta-defaults';
 const $ = (id) => document.getElementById(id);
@@ -195,7 +195,7 @@ function openBook() {
     if (!ok.length) { $('loadWarn').textContent = 'No sheet with a “Grain/Mica ID” header row was found.'; return; }
     $('sheet').value = ok[0].name;
     selectSheet(ok[0].name);
-    ['xSummary', 'xAges', 'xLengths', 'xPooled', 'xBatch', 'xIsoJson', 'xIsoCsv', 'xHeftyAge', 'xHeftyLen', 'xQtqtAge', 'xQtqtLen'].forEach((id) => { $(id).disabled = false; });
+    ['xSummary', 'xAges', 'xLengths', 'xPooled', 'xBatch', 'xIsoJson', 'xIsoCsv', 'xHeftyAge', 'xHeftyLen', 'xQtqtAge', 'xQtqtLen', 'xEarthBank'].forEach((id) => { $(id).disabled = false; });
     document.querySelectorAll('[data-exp]').forEach((b) => { b.disabled = false; });
     if (curTab() === 'data') setTab('grains');
   } catch (e) { showError(e); }
@@ -364,6 +364,7 @@ function compute() {
       $('b-xi').textContent = `R ${res.summary.R_mean.toFixed(2)} µm`;
     }
     renderChips();
+    setTimeout(updateQQ, 0);
     const nl = res.summary.l_user_removed || 0;
     $('lexInfo').textContent = nl ? `${nl} removed by hand.` : '';
     $('lexReset').hidden = !nl;
@@ -581,6 +582,31 @@ $('xBatch').addEventListener('click', () => busy(() => {
   res = call('compute', JSON.stringify(getCfg()));   // batch leaves the current sheet re-selected
 }));
 
+// ------------------------------------------------------------------ EarthBank
+function ebOpts() { const o = {}; document.querySelectorAll('[data-eb]').forEach((el) => { o[el.id.replace(/^eb_/, '')] = val(el); }); return o; }
+document.querySelectorAll('[data-eb]').forEach((el) => el.addEventListener('change', () => { try { localStorage.setItem('ftac-earthbank', JSON.stringify(ebOpts())); } catch (e) { /* */ } }));
+(function loadEB() {
+  let o = null; try { o = JSON.parse(localStorage.getItem('ftac-earthbank') || 'null'); } catch (e) { o = null; }
+  if (o) Object.entries(o).forEach(([k, v]) => { const el = $('eb_' + k); if (el) setVal(el, el.type === 'checkbox' ? !!v : v); });
+})();
+let ebTemplate = null;
+$('xEarthBank').addEventListener('click', async () => {
+  try {
+    if (!ebTemplate) {
+      status('Fetching EarthBank template…');
+      ebTemplate = new Uint8Array(await (await fetch('templates/EarthBank_FTDatapoint_template.xlsx')).arrayBuffer());
+      py.FS.writeFile('/home/pyodide/app/eb_template.xlsx', ebTemplate);
+      status('Ready', 'ok');
+    }
+  } catch (e) { status('Ready', 'ok'); showError(e); return; }
+  busy(() => {
+    const r = JSON.parse(F.earthbank_xlsx(JSON.stringify({ ...getCfg(), lex_by_sheet: lexcl }), JSON.stringify(excl), JSON.stringify(ebOpts()), '/home/pyodide/app/eb_template.xlsx'));
+    download(`${(book.name || 'workbook').replace(/\.\w+$/, '')}_EarthBank_FTDatapoint.xlsx`, r.xlsx, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res = call('compute', JSON.stringify(getCfg()));
+    if (r.errors.length) showError('Skipped: ' + r.errors.join('; '));
+  });
+});
+
 // ------------------------------------------------------------------ IsoplotR export
 function isoplotr(kind) {
   busy(() => {
@@ -617,6 +643,46 @@ $('xQtqtLen').addEventListener('click', () => busy(() => {
   const t = JSON.parse(F.qtqt_paste(metaJSON())).lengths;
   if (!t) throw new Error('No track lengths in this sample.');
   download(`${fileBase()}_QTQt_lengths.txt`, t, 'text/plain', false);
+}));
+
+// ------------------------------------------------------------------ tTHist: QTQt input file
+function qqOpts() {
+  const o = {};
+  document.querySelectorAll('[data-qq]').forEach((el) => { o[el.id.replace(/^qq_/, '')] = val(el); });
+  ['anneal', 'l0_code', 'proj'].forEach((k) => { o[k] = +o[k]; });
+  o.cf = o.cf ? 1 : 0;
+  return o;
+}
+function updateQQ() {
+  if (!F || !res?.summary.n || curTab() !== 'tthist') return;
+  try {
+    const r = JSON.parse(F.qtqt_file(JSON.stringify(qqOpts()), metaJSON()));
+    const d = r.diag;
+    $('qqDiag').innerHTML = `${esc(d.name)}: ${d.n} grains, ${d.nl} lengths · etchant code ${d.etch_code} · composition code ${d.comp_code} = ${d.comp_value.toFixed(3)}<br>` +
+      `ζ = ${d.zeta.toFixed(1)}, ρd = ${d.rho_d.toExponential(4)}, Nd = ${d.nd.toExponential(1)}<br>` +
+      `ages reproduced to ${d.age_check_maxdev_pct < 1e-6 ? '< 1e-6' : d.age_check_maxdev_pct.toExponential(1)} %; single-grain errors within ${d.err_dev_median_pct.toFixed(1)}% (median), ${d.err_dev_max_pct.toFixed(1)}% (max)`;
+    $('qqPreview').textContent = r.text;
+    $('qqDl').disabled = false; $('qqZip').disabled = false;
+  } catch (e) { $('qqDiag').textContent = String(e.message || e).split('\n').slice(-2).join(' '); }
+}
+document.querySelectorAll('[data-qq]').forEach((el) => el.addEventListener(el.tagName === 'TEXTAREA' || el.type === 'text' || el.type === 'number' ? 'input' : 'change', () => { saveQQ(); updateQQ(); }));
+function saveQQ() { try { localStorage.setItem('ftac-qtqt', JSON.stringify(qqOpts())); } catch (e) { /* */ } }
+(function loadQQ() {
+  let o = null; try { o = JSON.parse(localStorage.getItem('ftac-qtqt') || 'null'); } catch (e) { o = null; }
+  if (!o) return;
+  Object.entries(o).forEach(([k, v]) => { const el = $('qq_' + k); if (el) setVal(el, el.type === 'checkbox' ? !!v : v); });
+})();
+$('tabs').addEventListener('click', () => setTimeout(updateQQ, 0));
+$('qqDl').addEventListener('click', () => busy(() => {
+  const r = JSON.parse(F.qtqt_file(JSON.stringify(qqOpts()), metaJSON()));
+  download(`${r.diag.name}_QTQt.txt`, r.text, 'text/plain', false);
+}));
+$('qqZip').addEventListener('click', () => busy(() => {
+  const r = JSON.parse(F.qtqt_zip(JSON.stringify({ ...getCfg(), lex_by_sheet: lexcl }), JSON.stringify(excl), JSON.stringify(qqOpts())));
+  if (!r.files.length) throw new Error('No samples could be written. ' + r.errors.join('; '));
+  download(`${(book.name || 'workbook').replace(/\.\w+$/, '')}_QTQt.zip`, r.zip, 'application/zip');
+  res = call('compute', JSON.stringify(getCfg()));
+  if (r.errors.length) showError('Skipped: ' + r.errors.join('; '));
 }));
 
 // ------------------------------------------------------------------ start

@@ -19,13 +19,32 @@ The web app (in [`docs/`](docs/)) is a browser version of the Simple GUI noteboo
 
    Hover over a point to see the grain. Click it to exclude or include it; “Show removed grains” hides or shows them.
 5. **Style:** figure size, font size, title, ticks, marker size and colours.
-6. **Export:**
+6. **tTHist:** writes a complete **QTQt input file** (QTQt 5.4 guide, Appendix 1) for the current sample, or a zip with one per sample, ready for *File → Open* in QTQt. Controls:
+   - annealing model code (105 Ketcham 2007, 100 Ketcham 1999, 102, 1);
+   - composition (Dpar, Cl wt% or rmr0) and whether QTQt samples its error;
+   - initial length code and value;
+   - lengths as length + angle for QTQt to project (+1), angles unused (−1), length only (0), or this app's projected lengths (2), with Dpar per length;
+   - Cf irradiation and etchant code (5.5 M = 0, 5 M = 1; read from the sheet by default);
+   - present-day temperature and time–temperature constraint boxes;
+   - X, Y, Z (from Lat/Long/Elevation unless typed in), and central or pooled age for the age line.
+
+   Removed grains and lengths are left out. QTQt only reads EDM counts, so each grain is written as Ns with an equivalent Ni = K·U·A/(2ξ), where ζ·ρd = K. This is the same idea as QTQt's own *Convert ICPMS to Ni_eq*, but the Ni come from U and area rather than from the rounded age, so zero-track grains are kept. QTQt's age equation, t = ln(1 + λ·ζ·ρd·Ns/(2Ni))/λ, then gives back every single-grain age exactly (checked to 1e-6 %).
+
+   K is fitted so that 1/Ni stands in for (σU/U)². QTQt's single-grain errors then match this app's (median within 0.2 % for OKU-21, -22, -23). ζ is arbitrary (350 by default; ρd is derived), and Nd = 1e9 makes the dosimeter term negligible. The tab shows the reproduced-age and error checks and a preview of the file.
+7. **Export:**
    - Figures as PDF, SVG or PNG.
    - The summary workbook, laid out like the notebook export, with sheets for removed grains, variables, settings, the single-grain body, raw lengths and a QTQt copy-paste sheet.
    - CSVs of the single-grain ages, the lengths, and this sample's one-row pooled summary.
    - A `pooled_age_summary.csv` for every sample in the workbook.
    - An **IsoplotR session file** (`.json`) and an IsoplotR CSV for R (see below).
-7. **IsoplotR export** (Export tab): the current sample as an IsoplotR session file (`.json`). In IsoplotR (online or local GUI), click **Open**, choose the file, then **PLOT**. Everything is converted:
+   - An **EarthBank upload workbook** for the whole suite, made by filling the FT Datapoint template v2026-11-04 ([`docs/templates/EarthBank_FTDatapoint_template.xlsx`](docs/templates/EarthBank_FTDatapoint_template.xlsx)). It is written only once, after every sample has been calculated, with each sample's own grain and length removals:
+     - *FT Datapoints*: one row per sample with N, area, ρs, Ns, U, Dpar, rmr0/κ (κ = 1.04 − rmr0), P(χ²), dispersion (as 0–1), central and pooled ages ±1σ, MTL, SE, SD, etchant and etch conditions. The age equation is "Absolute Dating via Direct U Determination", or the ζ-calibration entry if ξ was calibrated. The removed grains and their reasons go in the age comment.
+     - *FTCountData* and *FTSingleGrain*: the grains in the age, with their ages ±1σ. Removed grains are optional, listed with a comment.
+     - *FTLengthData* and *FTBinnedLengthData*: the lengths in the MTL.
+     - *Datapoint Props*: R, ξ, ζ, constants, methods, the removed grains, the projected MTL, IGSN and coordinates.
+
+     Lab, instrument, ORCID, funding, DOI, batch, mount, counting method and software, track type, and etch time and temperature are set in the export tab (and remembered). Lab and instrument must match EarthBank's registered names.
+8. **IsoplotR export** (Export tab): the current sample as an IsoplotR session file (`.json`). In IsoplotR (online or local GUI), click **Open**, choose the file, then **PLOT**. Everything is converted:
    - fission tracks, LA-ICP-MS (format 2), radial plot;
    - U errors given at 2σ with `ierr = 2` (the 1σ used here is doubled, whatever the sheet's 2SE/1SE setting);
    - counted area cm² → µm²;

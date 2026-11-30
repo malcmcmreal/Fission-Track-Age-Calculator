@@ -6,8 +6,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FT Age Calculator – LA-ICP-MS fission-track ages in the browser</title>
   <meta name="description" content="Calculate LA-ICP-MS fission-track single-grain, pooled and central ages, with radial plots, age distributions and track lengths, using Python and matplotlib in your browser. Your data never leaves your computer.">
-  <link rel="stylesheet" href="style.css?v=11">
-  <link rel="stylesheet" href="ftac.css?v=11">
+  <link rel="stylesheet" href="style.css?v=13">
+  <link rel="stylesheet" href="ftac.css?v=13">
   <script src="https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.js"></script>
 </head>
 <body>
@@ -30,6 +30,7 @@
           <button type="button" data-tt="ages" title="Constants, ξ, central-age and error methods, rmr0/eCl">Ages</button>
           <button type="button" data-tt="plot" title="Plot type and what is shown">Plot</button>
           <button type="button" data-tt="style" title="Figure size, fonts, colours">Style</button>
+          <button type="button" data-tt="tthist" title="Build a QTQt input file for thermal-history modelling">tTHist</button>
           <button type="button" data-tt="export" title="Figures, summary workbook, CSV tables">Export</button>
         </nav>
       </div>
@@ -317,6 +318,60 @@
           </details>
         </div>
 
+        <!-- ================================================================ tTHist (QTQt file) -->
+        <div class="ttpane" data-tt="tthist" hidden>
+          <details class="sec" open>
+            <summary>QTQt model codes</summary>
+            <div class="row"><label for="qq_anneal">Annealing model</label>
+              <select id="qq_anneal" data-qq><option value="105">Ketcham 2007 multikinetic (105)</option><option value="100">Ketcham 1999 multikinetic (100)</option><option value="102">Laslett 1987, Ketcham recode (102)</option><option value="1">Laslett 1987 (1)</option></select></div>
+            <div class="row"><label for="qq_comp">Composition</label>
+              <select id="qq_comp" data-qq><option value="dpar">Dpar (0)</option><option value="clwt">Cl wt% (3)</option><option value="rmr0">rmr0 (4; rmr0 + κ = 1.04)</option></select></div>
+            <div class="row"><label for="qq_comp_err" title="Non-zero error makes QTQt sample the composition from a normal distribution">Composition error</label>
+              <select id="qq_comp_err" data-qq><option value="sd">sample SD (QTQt samples it)</option><option value="0">0 (fixed)</option></select></div>
+            <div class="row"><label for="qq_l0_code">Initial length</label>
+              <select id="qq_l0_code" data-qq><option value="1">from composition (code 1)</option><option value="0">fixed value (code 0)</option></select></div>
+            <div class="row"><label for="qq_l0">l0 value (µm)</label><input type="number" id="qq_l0" data-qq value="16.3" step="0.01"></div>
+            <div class="row"><label for="qq_proj">Lengths</label>
+              <select id="qq_proj" data-qq>
+                <option value="1">length + angle, QTQt projects (+1)</option>
+                <option value="-1">length + angle, angles not used (−1)</option>
+                <option value="0">length only (0)</option>
+                <option value="2">this app's c-axis projected lengths (2)</option>
+              </select></div>
+            <label class="check"><input type="checkbox" id="qq_lcomp" data-qq checked> Dpar with each length</label>
+            <div class="row"><label for="qq_etch">Etchant</label>
+              <select id="qq_etch" data-qq><option value="auto">from the sheet</option><option value="0">5.5 M, Donelick (0)</option><option value="1">5 M (1)</option></select></div>
+            <label class="check"><input type="checkbox" id="qq_cf" data-qq> Cf-irradiated lengths</label>
+          </details>
+          <details class="sec" open>
+            <summary>Thermal history</summary>
+            <div class="row"><label for="qq_ptemp">Present T (°C)</label><input type="number" id="qq_ptemp" data-qq value="20" step="1"></div>
+            <div class="row"><label for="qq_dptemp">± (°C)</label><input type="number" id="qq_dptemp" data-qq value="10" step="1"></div>
+            <label for="qq_ttpts" class="hint">Time–temperature points, one per line: time ±time temp ±temp (Ma, °C). Leave empty for basement samples; a negative ±temp fixes a range (QTQt guide note 1).</label>
+            <textarea id="qq_ttpts" data-qq rows="3" spellcheck="false" placeholder="e.g. 100 10 100 10"></textarea>
+            <div class="row"><label for="qq_age">FT age line</label><select id="qq_age" data-qq><option value="central">central age ± 1σ</option><option value="pooled">pooled age ± 1σ</option></select></div>
+          </details>
+          <details class="sec">
+            <summary>Sample &amp; equivalent counts</summary>
+            <div class="row"><label for="qq_x">X</label><input type="text" id="qq_x" data-qq placeholder="Long from metadata"></div>
+            <div class="row"><label for="qq_y">Y</label><input type="text" id="qq_y" data-qq placeholder="Lat from metadata"></div>
+            <div class="row"><label for="qq_z">Z (m)</label><input type="text" id="qq_z" data-qq placeholder="Elevation from metadata"></div>
+            <div class="row"><label for="qq_zeta" title="Any value: only ζ·ρd matters; ρd is derived">ζ written</label><input type="number" id="qq_zeta" data-qq value="350" step="1"></div>
+            <div class="row"><label for="qq_nd" title="Large Nd makes the dosimeter error negligible">Nd</label><input type="number" id="qq_nd" data-qq value="1000000000" step="1"></div>
+            <div class="row"><label for="qq_ni_match">Match Ni to</label><select id="qq_ni_match" data-qq><option value="fit">best fit of grain errors</option><option value="median">median (U/σU)²</option></select></div>
+            <p class="hint">LA-ICP-MS grains are written as equivalent counts Ns, Ni = K·U·A/(2ξ) with ζ·ρd = K: QTQt's EDM equation then returns every single-grain age exactly, and K is chosen so 1/Ni stands in for (σU/U)² (Vermeesch 2017, Eq. 16) – the quantity QTQt itself tries to match when converting pasted LA-ICP-MS ages.</p>
+          </details>
+          <details class="sec" open>
+            <summary>File</summary>
+            <div class="xi" id="qqDiag"></div>
+            <div class="row-inline">
+              <button type="button" id="qqDl" disabled>Download QTQt file (.txt)</button>
+              <button type="button" class="ghost" id="qqZip" disabled>All samples (.zip)</button>
+            </div>
+            <pre id="qqPreview" class="qqprev"></pre>
+          </details>
+        </div>
+
         <!-- ================================================================ EXPORT -->
         <div class="ttpane" data-tt="export" hidden>
           <details class="sec" open>
@@ -365,6 +420,27 @@
             <summary>All samples</summary>
             <p class="hint">One row per sheet (as <code>pooled_age_summary.csv</code>). Each sheet uses the grains you selected for it, or leaves out “Bad? = Yes” grains if you haven't opened it.</p>
             <button type="button" class="ghost" id="xBatch" disabled>All samples in this workbook (.csv)</button>
+          </details>
+          <details class="sec">
+            <summary>EarthBank upload</summary>
+            <p class="hint">Fills the EarthBank FT Datapoint template (v2026-11-04) for every sample in the workbook: one datapoint per sample (central/pooled ages, P(χ²), dispersion, U, Dpar, rmr0, MTL), single-grain counts and ages, lengths and binned lengths, plus the constants as datapoint props. Each sample uses the grains and lengths you removed for it; sheets you haven't opened leave out “Bad? = Yes” grains. Calculate the whole suite first.</p>
+            <div class="row"><label for="eb_lab">Laboratory</label><input type="text" id="eb_lab" data-eb placeholder="as registered in EarthBank"></div>
+            <div class="row"><label for="eb_instrument">Instrument</label><input type="text" id="eb_instrument" data-eb placeholder="registered coupled LA-ICP-MS system"></div>
+            <div class="row"><label for="eb_analyst">Analyst ORCID</label><input type="text" id="eb_analyst" data-eb placeholder="0000-0000-0000-0000"></div>
+            <div class="row"><label for="eb_funding">Funding</label><input type="text" id="eb_funding" data-eb></div>
+            <div class="row"><label for="eb_literature">Literature (DOI)</label><input type="text" id="eb_literature" data-eb></div>
+            <div class="row"><label for="eb_batch">Batch ID</label><input type="text" id="eb_batch" data-eb></div>
+            <div class="row"><label for="eb_mount">Mount ID</label><input type="text" id="eb_mount" data-eb></div>
+            <div class="row"><label for="eb_method">Counting</label><select id="eb_method" data-eb><option>Digital</option><option>Manual</option><option>Unknown</option></select></div>
+            <div class="row"><label for="eb_software">Software</label><select id="eb_software" data-eb><option>FastTracks</option><option>Other</option><option>Unknown</option></select></div>
+            <div class="row"><label for="eb_algorithm">Algorithm</label><select id="eb_algorithm" data-eb><option value="">–</option><option>Coincidence Mapping</option><option>AI-Track-tive</option><option>None</option><option>Other</option><option>Unknown</option></select></div>
+            <div class="row"><label for="eb_track_type">Track type</label><select id="eb_track_type" data-eb><option>Confined Track</option><option>TINT</option><option>TINCLE</option><option>Unknown</option></select></div>
+            <div class="row"><label for="eb_etch_time">Etch time (s)</label><input type="number" id="eb_etch_time" data-eb value="20" step="1"></div>
+            <div class="row"><label for="eb_etch_temp">Etch T (°C)</label><input type="number" id="eb_etch_temp" data-eb value="21" step="0.5"></div>
+            <label class="check"><input type="checkbox" id="eb_include_removed" data-eb> Also list removed grains/lengths (commented, not in the ages)</label>
+            <label class="check"><input type="checkbox" id="eb_binned" data-eb checked> Binned length sheet</label>
+            <label class="check"><input type="checkbox" id="eb_props" data-eb checked> Constants as datapoint props</label>
+            <button type="button" class="ghost" id="xEarthBank" disabled>EarthBank workbook, all samples (.xlsx)</button>
           </details>
           <details class="sec">
             <summary>Python</summary>
@@ -433,6 +509,6 @@
     <a href="https://github.com/malcmcmreal/Fission-Track-Age-Calculator">source on GitHub</a> ·
     runs on <a href="https://pyodide.org">Pyodide</a>, styled after <a href="https://malcmcmreal.github.io/sciplot/">SciPlot</a>
   </footer>
-  <script src="app.js?v=11"></script>
+  <script src="app.js?v=13"></script>
 </body>
 </html>

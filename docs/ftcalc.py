@@ -1835,6 +1835,359 @@ def qtqt_paste(meta_json="{}"):
     return _j(dict(ages=ages, lengths=lens, note=note))
 
 
+QTQT_DEFAULTS = dict(anneal=105, comp="dpar", comp_err="sd", l0_code=1, l0=16.3, proj=1, cf=0, etch="auto",
+                     ptemp=20.0, dptemp=10.0, ttpts="", x=None, y=None, z=None, age="central", lcomp=True,
+                     zeta=350.0, nd=1.0e9, ni_match="fit")
+
+
+def qtqt_file(opts_json="{}", meta_json="{}"):
+    """Complete QTQt input file (QTQt 5.4 user guide, Appendix 1) for the current sample.
+
+    LA-ICP-MS data are written as equivalent EDM counts that reproduce every single-grain age exactly:
+    Ni = K·U·A/(2ξ) with ζ·ρd = K, so QTQt's t = ln(1 + λ·ζ·ρd·Ns/(2·Ni))/λ = ln(1 + λ·ξ·ρs/U)/λ. K is set so the
+    equivalent Ni match the counting precision implied by the U errors, Ni ≈ (U/σU)² (Vermeesch 2017, Eq. 16),
+    in the median over grains; zero-track grains are handled by QTQt as EDM grains."""
+    o = dict(QTQT_DEFAULTS)
+    o.update(json.loads(opts_json) if isinstance(opts_json, str) else (opts_json or {}))
+    R = STATE["res"]
+    S, c, g, L = R["S"], R["c"], R["g"], R["L"]
+    m = _meta(meta_json)
+    k = g[g["incl"]].copy()
+    if not len(k):
+        raise ValueError("No grains in the age.")
+    lam = c["ld"]
+    # equivalent counts
+    prec = (k["u"] / k["sU"]) ** 2                         # Ni equivalent from U precision
+    base = k["u"] * k["area"] / (2 * k["xi"])               # Ni = K * base
+    ratio = prec / base
+    pos0 = (k["ns"] > 0).values
+    if o.get("ni_match", "fit") == "median" or not pos0.any():
+        K = float(np.median(ratio))
+    else:
+        # choose the single K (= ζ·ρd) whose EDM errors best match the app's single-grain errors (least squares in log)
+        ns_, b_, rel_ = k["ns"].values[pos0], base.values[pos0], (k["sU"] / k["u"]).values[pos0]
+        e_app_ = np.log(np.sqrt(1 / ns_ + rel_ ** 2))
+        def cost(lk):
+            return float(np.sum((np.log(np.sqrt(1 / ns_ + 1 / (math.exp(lk) * b_))) - e_app_) ** 2))
+        lo_, hi_ = math.log(np.min(ratio)) - 3, math.log(np.max(ratio)) + 3
+        gr = (math.sqrt(5) - 1) / 2
+        a_, b2 = lo_, hi_
+        c_, d_ = b2 - gr * (b2 - a_), a_ + gr * (b2 - a_)
+        for _ in range(200):
+            if cost(c_) < cost(d_):
+                b2 = d_
+            else:
+                a_ = c_
+            c_, d_ = b2 - gr * (b2 - a_), a_ + gr * (b2 - a_)
+        K = math.exp(0.5 * (a_ + b2))
+    k["Ni"] = K * base
+    mis = k["Ni"] / prec
+    zeta = float(o.get("zeta") or 350.0)                    # any ζ works: only ζ·ρd = K matters
+    rho_d = K / zeta
+    nd = float(o.get("nd") or 1e9)
+    # check: reproduced ages
+    t_chk = np.where(k["ns"] > 0, np.log(1 + lam * K * k["ns"] / (2 * k["Ni"])) / lam * 1e-6, np.nan)
+    dev = np.nanmax(np.abs(t_chk / k["age"] - 1)) if (k["ns"] > 0).any() else 0.0
+    # single-grain relative errors QTQt will see (EDM: 1/Ns + 1/Ni + 1/Nd) vs this app's (1/Ns + (σU/U)²)
+    pos = k["ns"] > 0
+    e_file = np.sqrt(1 / k.loc[pos, "ns"] + 1 / k.loc[pos, "Ni"] + 1 / nd)
+    e_app = np.sqrt(1 / k.loc[pos, "ns"] + (k.loc[pos, "sU"] / k.loc[pos, "u"]) ** 2)
+    edev = (e_file / e_app - 1) * 100 if pos.any() else pd.Series([0.0])
+    # composition
+    comp = o.get("comp", "dpar")
+    if comp == "rmr0":
+        vals = k["rmr0"].where(k["rmr0"].notna(), k["rmr0D"])
+        ccode = 4
+    elif comp == "clwt":
+        vals = k["cl"]
+        ccode = 3
+    else:
+        vals = k["dpar"]
+        ccode = 0
+    cval = float(np.nanmean(vals)) if vals.notna().any() else 0.0
+    cerr = float(np.nanstd(vals)) if (o.get("comp_err") == "sd" and vals.notna().sum() > 1) else 0.0
+    etch = o.get("etch", "auto")
+    ecode = (1 if c["etchant"] == "5M HNO3" else 0) if etch == "auto" else int(etch)
+    # coordinates
+    def num(v, d=0.0):
+        try:
+            v = float(v)
+            return v if np.isfinite(v) else d
+        except (TypeError, ValueError):
+            return d
+    X = num(o.get("x") if o.get("x") not in (None, "") else m.get("Long"))
+    Y = num(o.get("y") if o.get("y") not in (None, "") else m.get("Lat"))
+    Z = num(o.get("z") if o.get("z") not in (None, "") else m.get("Elevation"))
+    # time-temperature points
+    tt = []
+    for line in str(o.get("ttpts") or "").replace(",", " ").splitlines():
+        v = line.split()
+        if len(v) >= 4:
+            tt.append([float(x) for x in v[:4]])
+    # lengths
+    proj = int(o.get("proj", 1))
+    lrows = []
+    if len(L):
+        lcd = L["ldpar"] if ccode == 0 else pd.Series(np.nan, index=L.index)
+        for r, cv in zip(L.itertuples(), lcd):
+            cvs = (f" {cv:.3f}" if np.isfinite(cv) else f" {cval:.3f}") if (o.get("lcomp", True) and ccode == 0) else ""
+            if proj == 2:
+                if np.isfinite(r.lc):
+                    lrows.append(f"{r.lc:.4f}{cvs}")
+            elif proj == 0:
+                lrows.append(f"{r.true:.4f}{cvs}")
+            else:
+                ang = r.cang if np.isfinite(r.cang) else 0.0
+                lrows.append(f"{r.true:.4f} {ang:.2f}{cvs}")
+    if proj == 2:
+        lv = L["lc"].dropna()
+    else:
+        lv = L["true"].dropna() if len(L) else pd.Series(dtype=float)
+    nl = len(lrows)
+    mtl = float(lv.mean()) if nl else 0.0
+    mtl_se = float(lv.std(ddof=1) / math.sqrt(nl)) if nl > 1 else 0.0
+    sd = float(lv.std(ddof=1)) if nl > 1 else 0.0
+    sd_se = sd / math.sqrt(2 * (nl - 1)) if nl > 1 else 0.0
+    age, age_se = (S["central"], S["central_se"]) if o.get("age", "central") == "central" else (S["pooled"], S["pooled_se"])
+    name = str(m.get("Sample") or STATE["sheet"]).replace(" ", "_")
+    lines = [
+        name,
+        f"{X:g} {Y:g} {Z:g}",
+        f"{len(tt)} {nl} {len(k)} {zeta:.6g} {rho_d:.6g} {nd:.6g}",
+        f"{int(o.get('anneal', 105))}",
+        f"{ccode} {cval:.4f} {cerr:.4f}",
+        f"{int(o.get('l0_code', 1))} {float(o.get('l0') or 16.3):.4f}",
+        f"{proj}",
+        f"{int(o.get('cf', 0))}",
+        f"{ecode}",
+    ]
+    lines += [f"{a:g} {b:g} {cc:g} {dd:g}" for a, b, cc, dd in tt]
+    lines += [f"{float(o.get('ptemp', 20)):g} {float(o.get('dptemp', 10)):g}",
+              f"{age:.3f} {age_se:.3f}",
+              f"{mtl:.3f} {mtl_se:.4f}",
+              f"{sd:.3f} {sd_se:.4f}"]
+    lines += [f"{int(r.ns)} {r.Ni:.4f}" for r in k.itertuples()]
+    lines += lrows
+    lines += ["0"]                                           # no (U-Th)/He ages
+    text = "\n".join(lines) + "\n"
+    diag = dict(K=K, zeta=zeta, rho_d=rho_d, nd=nd, n=len(k), nl=nl, age_check_maxdev_pct=100 * dev,
+                ni_ratio_median=float(np.median(mis)), ni_ratio_min=float(mis.min()), ni_ratio_max=float(mis.max()),
+                err_dev_median_pct=float(np.median(np.abs(edev))), err_dev_max_pct=float(np.max(np.abs(edev))),
+                etch_code=ecode, comp_code=ccode, comp_value=cval, name=name)
+    return _j(dict(text=text, diag=diag))
+
+
+def qtqt_zip(cfg_json, excl_json, opts_json="{}"):
+    """QTQt files for every valid sheet (each with its own grain/length selection) in one zip."""
+    import zipfile
+    cur = STATE["sheet"]
+    cfg = json.loads(cfg_json)
+    excl = json.loads(excl_json)
+    buf = io.BytesIO()
+    names, errs = [], []
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for s_ in STATE["sheets"]:
+            if not s_["ok"]:
+                continue
+            try:
+                select_sample(s_["name"])
+                cc = dict(cfg)
+                cc["excluded"] = excl.get(s_["name"], STATE["grains"].loc[STATE["grains"]["bad"], "id"].tolist())
+                cc["lexcluded"] = cfg.get("lex_by_sheet", {}).get(s_["name"], [])
+                compute(cc)
+                r = json.loads(qtqt_file(opts_json, "{}"))
+                fn = f"{r['diag']['name']}_QTQt.txt"
+                zf.writestr(fn, r["text"])
+                names.append(fn)
+            except Exception as ex:
+                errs.append(f"{s_['name']}: {ex}")
+    if cur:
+        select_sample(cur)
+        cc = dict(cfg)
+        cc["excluded"] = excl.get(cur, [])
+        cc["lexcluded"] = cfg.get("lex_by_sheet", {}).get(cur, [])
+        compute(cc)
+    return _j(dict(zip=base64.b64encode(buf.getvalue()).decode(), files=names, errors=errs))
+
+
+EB_DEFAULTS = dict(lab="", analyst="", instrument="", funding="", literature="", batch="", method="Digital",
+                   software="FastTracks", algorithm="", unc="1 sigma", etch_time=20.0, etch_temp=21.0,
+                   track_type="Confined Track", include_removed=False, binned=True, props=True, mount="")
+EB_TRACK_TYPES = {"confined track", "tint", "tincle", "semi-track", "unknown"}
+
+
+def _eb_num(v):
+    try:
+        v = float(v)
+        return v if np.isfinite(v) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _eb_sample_rows(o, meta_over=None):
+    """EarthBank rows (dicts keyed by technical names) for the currently computed sample."""
+    R = STATE["res"]
+    S, c, g, L, Lrm = R["S"], R["c"], R["g"], R["L"], R.get("Lrm")
+    m = _meta(meta_over or "{}")
+    key = str(m.get("Sample") or STATE["sheet"]).strip()
+    unc = o.get("unc") or "1 sigma"
+    k = g[g["incl"]]
+    rm = g[~g["incl"]]
+    n_dp = int(k["dpar"].notna().sum())
+    meas_rmr0 = k["rmr0"].notna().any()
+    rmr0v = k["rmr0"].where(k["rmr0"].notna(), k["rmr0D"])
+    if c["rmr0model"] == "1999":
+        rmr0eq = "Carlson et al., 1999"
+    else:
+        rmr0eq = "Ketcham et al., 2007 (chemistry)" if meas_rmr0 else "Ketcham et al., 2007 (Dpar)"
+    removed_txt = "; ".join(f"{r.id} ({r.reason})" if str(r.reason or "").strip() else str(r.id) for r in rm.itertuples())
+    comment = (f"LA-ICP-MS ξ method (Hasebe et al. 2004), ξ = {S['xi']:.4e}, R = {S['R_mean']:.3f} µm; central age "
+               f"{c['ca_method']}; {len(rm)} grain(s) removed from the age" + (f": {removed_txt}" if removed_txt else "") +
+               (f"; {int(S.get('l_excluded', 0))} length(s) removed" if S.get("l_excluded") else ""))
+    lv = L["true"].dropna() if len(L) else pd.Series(dtype=float)
+    dp = dict(
+        datapointName=key, sampleName=key, description=m.get("Rock") or None, literature=o.get("literature") or None,
+        instrumentName=o.get("instrument") or None, laboratory=o.get("lab") or None, analyst=o.get("analyst") or None,
+        funding=o.get("funding") or None, analysisDate=m.get("Date") or None, mineral=c["mineral"],
+        batchID=o.get("batch") or None, ftCharacterisationMethod=o.get("method") or None,
+        ftAnalyticalSoftware=o.get("software") or None, ftAnalyticalAlgorithm=o.get("algorithm") or None,
+        ftUDeterminationTechnique="LA-ICP-MS", noOfGrains=int(S["n"]), area=_eb_num(S["area_tot"]),
+        rhoS=_eb_num(S["ns_tot"] / S["area_tot"]) if S["area_tot"] else None, ns=int(S["ns_tot"]),
+        uCont=_eb_num(S["U_mean"]), uStandardDeviation=_eb_num(S["U_sd"]),
+        dPar=_eb_num(S["dpar_mean"]), dParStandardError=_eb_num(S["dpar_sd"] / math.sqrt(n_dp)) if n_dp > 1 else None,
+        dParNumTotal=n_dp or None,
+        rmr0=_eb_num(rmr0v.mean()), rmr0StandardDeviation=_eb_num(rmr0v.std(ddof=1)) if rmr0v.notna().sum() > 1 else None,
+        kParameter=_eb_num(1.04 - rmr0v.mean()), kParameterStandardDeviation=_eb_num(rmr0v.std(ddof=1)) if rmr0v.notna().sum() > 1 else None,
+        rmr0Equation=rmr0eq, chi2pct=_eb_num(S["p"]), dispersion=_eb_num(S["disp"] / 100),
+        ftAgeEquation="Zeta-Calibration for Direct U Determination" if c.get("xi_mode") == "cal" else "Absolute Dating via Direct U Determination",
+        centralAgeMa=_eb_num(S["central"]), centralAgeUncertaintyMa=_eb_num(S["central_se"]),
+        pooledAgeMa=_eb_num(S["pooled"]), pooledAgeUncertaintyMa=_eb_num(S["pooled_se"]),
+        ageUncertaintyType="1 sigma", ageComment=comment,
+        mtl=_eb_num(S["mtl"]) if len(lv) else None, mtl1se=_eb_num(S["mtl_se"]) if len(lv) > 1 else None,
+        nTracks=int(len(lv)) or None, stdDevMu=_eb_num(S["mtl_sd"]) if len(lv) > 1 else None,
+        etchant=c["etchant"], etchingTime=_eb_num(o.get("etch_time")), etchingTemp=_eb_num(o.get("etch_temp")),
+    )
+    mount = o.get("mount") or None
+    grains = pd.concat([k, rm]) if o.get("include_removed") else k
+    count, single = [], []
+    for r in grains.itertuples():
+        out = "" if r.incl else f"Removed from the sample age{': ' + str(r.reason) if str(r.reason or '').strip() else ''}"
+        note = "; ".join(x for x in (str(r.note or "").strip() if str(r.note) != "nan" else "", out) if x) or None
+        count.append(dict(datapointName=key, grainName=str(r.id), area=_eb_num(r.area),
+                          rhoS=_eb_num(r.ns / r.area) if r.area else None, ns=int(r.ns),
+                          dPar=_eb_num(r.dpar), dParUncertainty=_eb_num(r.dpar_sd),
+                          uncertaintyType="1 sigma" if _eb_num(r.dpar_sd) is not None else None, comment=note))
+        rv = r.rmr0 if _eb_num(r.rmr0) is not None else r.rmr0D
+        single.append(dict(datapointName=key, grainName=str(r.id), mountID=mount, etchingTime=_eb_num(o.get("etch_time")),
+                           uCont=_eb_num(r.u), uUncertainty=_eb_num(r.sU), uUncertaintyType="1 sigma",
+                           rmr0=_eb_num(rv), kParameter=_eb_num(1.04 - rv) if _eb_num(rv) is not None else None,
+                           ageMa=_eb_num(r.age), ageUncertaintyMa=_eb_num(r.age_se), ageUncertaintyType="1 sigma",
+                           comment=note))
+    lens = []
+    Ls = [(L, "")]
+    if o.get("include_removed") and Lrm is not None and len(Lrm):
+        Ls.append((Lrm, "removed"))
+    tdef = o.get("track_type") or "Confined Track"
+    for LL, flag in Ls:
+        for r in LL.itertuples():
+            tt = str(r.type).strip() if str(r.type).strip().lower() in EB_TRACK_TYPES else tdef
+            rv = _eb_num(getattr(r, "rmr0D", None))
+            why = str(getattr(r, "lreason", "") or "")
+            cm = "; ".join(x for x in (str(r.lnote).strip() if str(r.lnote) not in ("nan", "None") else "",
+                                       ("Removed from the MTL" + (f": {why}" if why and why != "nan" else "")) if flag else "") if x) or None
+            lens.append(dict(datapointName=key, grainName=str(r.lid), trackID=str(r.lno), trackType=tt, mountID=mount,
+                             etchingTime=_eb_num(o.get("etch_time")), apparentLength=_eb_num(r.length),
+                             correctedZDepth=_eb_num(r.zdepth), trackLength=_eb_num(r.true), azimuth=_eb_num(r.azimuth),
+                             dip=_eb_num(r.dip), cAxisAngle=_eb_num(r.cang), cAxisCorrectedLength=_eb_num(r.lc),
+                             dPar=_eb_num(r.ldpar), dParUncertainty=_eb_num(r.ldpar_sd),
+                             uncertaintyType="1 sigma" if _eb_num(r.ldpar_sd) is not None else None,
+                             rmr0=rv, kParameter=_eb_num(1.04 - rv) if rv is not None else None, comment=cm))
+    binned = []
+    if o.get("binned", True) and len(lv):
+        h = np.histogram(lv.clip(0, 19.999), bins=np.arange(0, 21))[0]
+        b = dict(datapointName=key, mountID=mount, etchingTime=_eb_num(o.get("etch_time")))
+        b.update({f"i{i}x{i + 1}": int(h[i]) for i in range(20)})
+        ld = L["ldpar"].dropna()
+        b.update(dParAvg=_eb_num(ld.mean()) if len(ld) else None,
+                 dParError=_eb_num(ld.std(ddof=1) / math.sqrt(len(ld))) if len(ld) > 1 else None,
+                 dParNumTotal=int(len(ld)) or None, uncertaintyType="1 standard error" if len(ld) > 1 else None)
+        binned.append(b)
+    props = []
+    if o.get("props", True):
+        for nm, v in (("R [µm]", S["R_mean"]), ("ξ (LA-ICP-MS)", S["xi"]), ("ζ (IsoplotR, 200ξ)", S["zeta_isoplotr"]),
+                      ("λd [1/yr]", c["ld"]), ("λf [1/yr]", c["lf"]), ("q", c["q"]), ("d [g/cm³]", c["d"]), ("M [g/mol]", c["M"]),
+                      ("Central age method", c["ca_method"]), ("Pooled age error", c["pooled_err"]),
+                      ("Input U error type", c["uerr"]), ("R mode", c["r_mode"]),
+                      ("Grains removed from age", removed_txt or "none"),
+                      ("Lengths removed from MTL", int(S.get("l_excluded", 0))),
+                      ("c-axis projected MTL [µm]", _eb_num(S.get("lc_mean"))), ("IGSN", m.get("IGSN") or None),
+                      ("Latitude", m.get("Lat")), ("Longitude", m.get("Long")), ("Elevation [m]", m.get("Elevation"))):
+            if v not in (None, "") and not (isinstance(v, float) and not np.isfinite(v)):
+                props.append(dict(datapointName=key, propName=nm, propValue=v if isinstance(v, str) else float(v)))
+    return dict(dp=dp, count=count, single=single, lens=lens, binned=binned, props=props)
+
+
+def earthbank_xlsx(cfg_json, excl_json, opts_json="{}", template_path="", only_current=False):
+    """Fill the EarthBank FT Datapoint upload template for every valid sheet (each with its own grain and length
+    removals): one datapoint row per sample, single-grain count + age rows, length rows, binned lengths and props."""
+    import openpyxl
+    o = dict(EB_DEFAULTS)
+    o.update(json.loads(opts_json) if isinstance(opts_json, str) else (opts_json or {}))
+    cfg = json.loads(cfg_json)
+    excl = json.loads(excl_json)
+    cur = STATE["sheet"]
+    rows, errs, names = [], [], []
+    sheets = [s for s in STATE["sheets"] if s["ok"]]
+    if only_current:
+        sheets = [s for s in sheets if s["name"] == cur]
+    for s_ in sheets:
+        try:
+            select_sample(s_["name"])
+            cc = dict(cfg)
+            cc["excluded"] = excl.get(s_["name"], STATE["grains"].loc[STATE["grains"]["bad"], "id"].tolist())
+            cc["lexcluded"] = cfg.get("lex_by_sheet", {}).get(s_["name"], [])
+            compute(cc)
+            r = _eb_sample_rows(o)
+            if r["dp"]["datapointName"] in names:
+                r["dp"]["datapointName"] = f"{r['dp']['datapointName']}_{s_['name']}"
+                for kk in ("count", "single", "lens", "binned", "props"):
+                    for row in r[kk]:
+                        row["datapointName"] = r["dp"]["datapointName"]
+            names.append(r["dp"]["datapointName"])
+            rows.append(r)
+        except Exception as ex:
+            errs.append(f"{s_['name']}: {ex}")
+    if cur:
+        select_sample(cur)
+        cc = dict(cfg)
+        cc["excluded"] = excl.get(cur, [])
+        cc["lexcluded"] = cfg.get("lex_by_sheet", {}).get(cur, [])
+        compute(cc)
+    if not rows:
+        raise ValueError("No samples could be calculated. " + "; ".join(errs))
+    wb = openpyxl.load_workbook(template_path)
+    plan = (("FT Datapoints", "dp", 4, 5), ("FTCountData", "count", 4, 5), ("FTSingleGrain", "single", 4, 5),
+            ("FTLengthData", "lens", 4, 5), ("FTBinnedLengthData", "binned", 4, 5), ("Datapoint Props", "props", 1, 2))
+    counts = {}
+    for sheet, kk, hrow, first in plan:
+        if sheet not in wb.sheetnames:
+            continue
+        ws = wb[sheet]
+        cols = {ws.cell(hrow, j).value: j for j in range(1, ws.max_column + 1) if ws.cell(hrow, j).value}
+        i = first
+        for r in rows:
+            recs = [r[kk]] if kk == "dp" else r[kk]
+            for rec in recs:
+                for name, v in rec.items():
+                    if name in cols and v is not None:
+                        ws.cell(i, cols[name], v)
+                i += 1
+        counts[sheet] = i - first
+    buf = io.BytesIO()
+    wb.save(buf)
+    return _j(dict(xlsx=base64.b64encode(buf.getvalue()).decode(), samples=names, counts=counts, errors=errs))
+
+
 def batch(cfg_json, excl_json):
     """Compute every valid sheet with its own exclusions; returns pooled rows + current sheet restored."""
     cur = STATE["sheet"]

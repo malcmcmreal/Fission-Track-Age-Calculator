@@ -76,3 +76,8 @@
 .tiles { grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); }
 .tile .k { text-transform: none; letter-spacing: 0.02em; font-size: 0.74rem; }
 
+
+.tooltabs { flex-wrap: wrap; }
+.tooltabs button { padding-left: 0.4rem; padding-right: 0.4rem; }
+#qq_ttpts { width: 100%; font-family: var(--mono); font-size: 0.8rem; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 0.35rem; margin: 0.25rem 0 0.4rem; }
+.qqprev { max-height: 260px; overflow: auto; font-family: var(--mono); font-size: 0.72rem; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 0.45rem 0.6rem; margin-top: 0.5rem; white-space: pre; }
