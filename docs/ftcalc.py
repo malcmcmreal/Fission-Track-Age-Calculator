@@ -2017,7 +2017,7 @@ def qtqt_zip(cfg_json, excl_json, opts_json="{}"):
 
 EB_DEFAULTS = dict(lab="", analyst="", instrument="", funding="", literature="", batch="", method="Digital",
                    software="FastTracks", algorithm="", unc="1 sigma", etch_time=20.0, etch_temp=21.0,
-                   track_type="Confined Track", include_removed=False, binned=True, props=True, mount="", cf=False)
+                   track_type="Confined Track", include_removed=False, binned=True, mount="", cf=False)
 
 # EarthBank FT field formats (FTDataPoint_Tables.xlsx): technical name -> (length, precision); precision = decimals.
 EB_FMT = {
@@ -2025,15 +2025,15 @@ EB_FMT = {
                uCont=(8, 2), uStandardDeviation=(8, 2), uCaRatio=(6, 5), uCaRatioStandardDeviation=(6, 5),
                dPar=(3, 2), dParStandardError=(3, 2), dParNumTotal=(5, 0), dPer=(3, 2), dPerStandardError=(3, 2),
                dPerNumTotal=(5, 0), rmr0=(6, 5), rmr0StandardDeviation=(6, 5), kParameter=(6, 5),
-               kParameterStandardDeviation=(6, 5), chi2pct=(4, 1), dispersion=(3, 2), meanAgeMa=(5, 1),
-               meanUncertaintyMa=(5, 1), centralAgeMa=(5, 1), centralAgeUncertaintyMa=(5, 1), pooledAgeMa=(5, 1),
-               pooledAgeUncertaintyMa=(5, 1), popAgeMa=(5, 1), popAgeUncertaintyMa=(5, 1), mtl=(4, 2), mtl1se=(4, 2),
-               nTracks=(3, 0), stdDevMu=(3, 1), etchingTime=(6, 0), etchingTemp=(4, 1), zetaCalibration=(4, 1),
+               kParameterStandardDeviation=(6, 5), chi2pct=(4, 1), dispersion=(3, 2), meanAgeMa=(6, 2),
+               meanUncertaintyMa=(6, 2), centralAgeMa=(6, 2), centralAgeUncertaintyMa=(6, 2), pooledAgeMa=(6, 2),
+               pooledAgeUncertaintyMa=(6, 2), popAgeMa=(6, 2), popAgeUncertaintyMa=(6, 2), mtl=(4, 2), mtl1se=(4, 2),
+               nTracks=(3, 0), stdDevMu=(4, 2), etchingTime=(6, 0), etchingTemp=(4, 1), zetaCalibration=(4, 1),
                zetaUncertainty=(3, 1), etchableRange=(4, 2), qEfficiencyFactor=(3, 2)),
     "count": dict(area=(10, 9), rhoS=(8, 6), ns=(4, 0), rhoi=(8, 6), ni=(4, 0), dPar=(3, 2), dParUncertainty=(3, 2),
                   dParNum=(5, 0), dPer=(3, 2), dPerUncertainty=(3, 2), dPerNum=(5, 0)),
     "single": dict(etchingTime=(6, 0), uCont=(8, 2), uUncertainty=(8, 2), uCaRatio=(6, 5), uCaRatioUncertainty=(6, 5),
-                   rmr0=(6, 5), kParameter=(6, 5), ageMa=(5, 1), ageUncertaintyMa=(5, 1)),
+                   rmr0=(6, 5), kParameter=(6, 5), ageMa=(6, 2), ageUncertaintyMa=(6, 2)),
     "lens": dict(etchingTime=(6, 0), apparentLength=(4, 2), correctedZDepth=(4, 2), trackLength=(4, 2), azimuth=(5, 2),
                  dip=(4, 2), cAxisAngle=(4, 2), cAxisCorrectedLength=(4, 2), dPar=(3, 2), dParUncertainty=(3, 2),
                  dParNum=(5, 0), dPer=(3, 2), dPerUncertainty=(3, 2), dPerNum=(5, 0), rmr0=(6, 5), kParameter=(6, 5)),
@@ -2220,35 +2220,14 @@ def _eb_sample_rows(o, meta_over=None):
                  dParNumTotal=int(len(ld)) or None, uncertaintyType="1 standard error" if len(ld) > 1 else None,
                  comment="Not c-axis projected")
         binned.append(b)
-    props = []
-    if o.get("props", True):
-        for nm, v in (("IGSN", m.get("IGSN")), ("Latitude", m.get("Lat")), ("Longitude", m.get("Long")),
-                      ("Elevation [m]", m.get("Elevation")), ("Rock type", m.get("Rock")),
-                      ("FT age type reported", "Central" if S.get("chi_pass") is False else "Central (pooled also given)"),
-                      ("c-Axis Corrected MTL [µm]", _eb_num(round(S["lc_mean"], 2)) if _eb_num(S.get("lc_mean")) else None),
-                      ("c-Axis Corrected MTL Standard Error [µm]", _eb_num(round(S["lc_se"], 2)) if _eb_num(S.get("lc_se")) else None),
-                      ("c-Axis Corrected MTL Standard Deviation [µm]", _eb_num(round(S["lc_sd"], 1)) if _eb_num(S.get("lc_sd")) else None),
-                      ("c-Axis projection", f"Ketcham et al. (2007a), {S.get('cproj_label', '')}" if S.get("lc_n") else None),
-                      ("Mean eU [ppm] (U + 0.238Th + 0.0012Sm)", _eb_num(round(S["eU_mean"], 2)) if _eb_num(S.get("eU_mean")) else None),
-                      ("Mean Th [ppm]", _eb_num(round(S["Th_mean"], 2)) if _eb_num(S.get("Th_mean")) else None),
-                      ("Mean Cl [wt%]", _eb_num(round(S["cl_mean"], 3)) if _eb_num(S.get("cl_mean")) else None),
-                      ("ξ [yr cm² ppm]", round(S["xi"], 3)), ("ζ IsoplotR (200ξ) [Ma µm² ppm]", round(S["zeta_isoplotr"], 1)),
-                      ("R [µm]", round(S["R_mean"], 3)), ("R mode", c["r_mode"]),
-                      ("λd [1/yr]", c["ld"]), ("λf [1/yr]", c["lf"]), ("q", c["q"]), ("d [g/cm³]", c["d"]), ("M [g/mol]", c["M"]),
-                      ("Central age method", c["ca_method"]), ("Pooled age error", c["pooled_err"]),
-                      ("Input U error type", c["uerr"]), ("U standard", m.get("Primary Std.")),
-                      ("Secondary U standard", m.get("Sec. Std.")), ("Spot size [µm]", m.get("Spot Size")),
-                      ("Grains removed from age", removed_txt or "none"),
-                      ("Lengths removed from MTL", int(S.get("l_excluded", 0)))):
-            if v not in (None, "") and not (isinstance(v, float) and not np.isfinite(v)):
-                props.append(dict(datapointName=key, propName=nm, propValue=v if isinstance(v, str) else float(v)))
+    props = []                                             # Datapoint Props left empty
     return dict(dp=dp, count=count, single=single, lens=lens, binned=binned, props=props)
 
 
 def earthbank_xlsx(cfg_json, excl_json, opts_json="{}", template_path="", only_current=False):
     """Fill the EarthBank FT Datapoint upload template for every valid sheet (each with its own grain and length
     removals and metadata edits): one datapoint row per sample, single-grain count + age rows, length rows, binned
-    lengths and props. Numbers are rounded to EarthBank's precision (FTDataPoint_Tables)."""
+    lengths. Numbers are rounded to EarthBank's precision (FTDataPoint_Tables)."""
     import openpyxl
     o = dict(EB_DEFAULTS)
     o.update(json.loads(opts_json) if isinstance(opts_json, str) else (opts_json or {}))
@@ -2292,7 +2271,7 @@ def earthbank_xlsx(cfg_json, excl_json, opts_json="{}", template_path="", only_c
                 _eb_format(kk, rec, warn)
     wb = openpyxl.load_workbook(template_path)
     plan = (("FT Datapoints", "dp", 4, 5), ("FTCountData", "count", 4, 5), ("FTSingleGrain", "single", 4, 5),
-            ("FTLengthData", "lens", 4, 5), ("FTBinnedLengthData", "binned", 4, 5), ("Datapoint Props", "props", 1, 2))
+            ("FTLengthData", "lens", 4, 5), ("FTBinnedLengthData", "binned", 4, 5))
     counts = {}
     for sheet, kk, hrow, first in plan:
         if sheet not in wb.sheetnames:

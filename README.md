@@ -52,9 +52,9 @@ The web app (in [`docs/`](docs/)) is a browser version of the Simple GUI noteboo
      - *FTCountData* and *FTSingleGrain*: the grains in the age. U errors are typed as 1 standard error (half the 2SE input) and ages as 1σ. Removed grains are optional, listed with a comment.
      - *FTLengthData*: the lengths in the MTL. The sheet's Type column is mapped T → TINT, C → TINCLE, S → Semi-track; anything else gets the default.
      - *FTBinnedLengthData*: 1 µm bins of the unprojected lengths.
-     - *Datapoint Props*: things the template has no column for, such as IGSN, coordinates, c-axis projected MTL/SE/SD, mean eU, Th and Cl, ξ, ζ, the constants, the standards, spot size and the removed grains.
+     - *Datapoint Props* is left empty.
 
-     Every number is rounded to the precision in EarthBank's field table (FTDataPoint_Tables): for example ages 0.1 Ma, Dpar 0.01 µm, rmr0 1e-5, area 1e-9 cm², dispersion 0.01. Any value with more digits than the field length allows is reported after export. For ρs (8, 6) that is every real density, so the table probably intends something else there.
+     Every number is rounded to the precision in EarthBank's field table (FTDataPoint_Tables): except that ages and the MTL SD are given to 2 decimal places: for example ages 0.01 Ma, Dpar 0.01 µm, rmr0 1e-5, area 1e-9 cm², dispersion 0.01. Any value with more digits than the field length allows is reported after export. For ρs (8, 6) that is every real density, so the table probably intends something else there.
 
      Lab, analyst, date and etch conditions come from each sheet's metadata. Lab defaults to Melbourne Thermochronology (the template's "Thermochronolgy" spelling is corrected on reading) and can be edited per sheet. Instrument, ORCID, funding, DOI, batch, mount, counting method and software, and the default track type are set in the export tab. Lab and instrument must match EarthBank's registered names.
 8. **IsoplotR export** (Export tab): the current sample as an IsoplotR session file (`.json`). In IsoplotR (online or local GUI), click **Open**, choose the file, then **PLOT**. Everything is converted:
