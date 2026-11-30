@@ -1,7 +1,7 @@
 // FT Age Calculator front end. The maths and figures live in ftcalc.py (run by Pyodide);
 // this file handles the controls, file loading, the results/table and the clickable figure.
 
-const PY_VERSION = 15;              // bump with ?v= in index.html when ftcalc.py changes
+const PY_VERSION = 16;              // bump with ?v= in index.html when ftcalc.py changes
 const LS_KEY = 'ftac-settings-v1';
 const LS_META = 'ftac-meta-defaults';
 const $ = (id) => document.getElementById(id);
@@ -181,12 +181,12 @@ async function setBook(name, bytes) {
   $('expname').value = '';
   if (F) openBook(); else status('Starting Python… (your file will load when ready)');
 }
-function openBook() {
+async function openBook() {
   $('err').textContent = ''; $('loadWarn').textContent = '';
   try {
+    if (/\.xls$/i.test(book.name)) { status('Installing xlrd for .xls…'); await loadXlsDeps(); status('Ready', 'ok'); }
     const path = '/tmp/' + book.name.replace(/[^\w.\-]/g, '_');
     py.FS.writeFile(path, book.bytes);
-    if (/\.xls$/i.test(book.name)) { /* xlrd needed for old .xls */ }
     const r = call('open_workbook', path);
     book.sheets = r.sheets;
     const ok = r.sheets.filter((s) => s.ok);
@@ -221,7 +221,6 @@ $('sheet').addEventListener('change', (e) => selectSheet(e.target.value));
 
 $('file').addEventListener('change', async (e) => {
   const f = e.target.files[0]; if (!f) return;
-  if (F && /\.xls$/i.test(f.name)) await loadXlsDeps();
   setBook(f.name, new Uint8Array(await f.arrayBuffer()));
   e.target.value = '';
 });
@@ -232,7 +231,6 @@ drop.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' '
 ['dragleave', 'drop'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
 drop.addEventListener('drop', async (e) => {
   const f = e.dataTransfer.files[0]; if (!f) return;
-  if (F && /\.xls$/i.test(f.name)) await loadXlsDeps();
   setBook(f.name, new Uint8Array(await f.arrayBuffer()));
 });
 document.addEventListener('dragover', (e) => e.preventDefault());
@@ -664,7 +662,8 @@ function updateQQ() {
     const d = r.diag;
     $('qqDiag').innerHTML = `${esc(d.name)}: ${d.n} grains, ${d.nl} lengths · etchant code ${d.etch_code} · composition code ${d.comp_code} = ${d.comp_value.toFixed(3)}<br>` +
       `ζ = ${d.zeta.toFixed(1)}, ρd = ${d.rho_d.toExponential(4)}, Nd = ${d.nd.toExponential(1)}<br>` +
-      `ages reproduced to ${d.age_check_maxdev_pct < 1e-6 ? '< 1e-6' : d.age_check_maxdev_pct.toExponential(1)} %; single-grain errors within ${d.err_dev_median_pct.toFixed(1)}% (median), ${d.err_dev_max_pct.toFixed(1)}% (max)`;
+      `ages reproduced to ${d.age_check_maxdev_pct < 1e-6 ? '< 1e-6' : d.age_check_maxdev_pct.toExponential(1)} %; single-grain errors within ${d.err_dev_median_pct.toFixed(1)}% (median), ${d.err_dev_max_pct.toFixed(1)}% (max)` +
+      (d.proj_note ? `<br><b>Note:</b> ${esc(d.proj_note)}` : '') + (d.n_no_angle ? `<br><b>Note:</b> ${d.n_no_angle} length(s) have no c-axis angle and are written with angle 0` : '');
     $('qqPreview').textContent = r.text;
     $('qqDl').disabled = false; $('qqZip').disabled = false;
   } catch (e) { $('qqDiag').textContent = String(e.message || e).split('\n').slice(-2).join(' '); }

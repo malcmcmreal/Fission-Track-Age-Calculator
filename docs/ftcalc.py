@@ -1931,6 +1931,11 @@ def qtqt_file(opts_json="{}", meta_json="{}"):
             tt.append([float(x) for x in v[:4]])
     # lengths
     proj = int(o.get("proj", 1))
+    proj_note = ""
+    if proj in (1, -1) and len(L) and not L["cang"].notna().any():
+        proj, proj_note = 0, "no c-axis angles in the sheet, so lengths written as length only (code 0)"
+    elif proj == 2 and len(L) and not L["lc"].notna().any():
+        proj, proj_note = 0, "no projected lengths (no angles), so lengths written as length only (code 0)"
     lrows = []
     if len(L):
         lcd = L["ldpar"] if ccode == 0 else pd.Series(np.nan, index=L.index)
@@ -1978,7 +1983,8 @@ def qtqt_file(opts_json="{}", meta_json="{}"):
     diag = dict(K=K, zeta=zeta, rho_d=rho_d, nd=nd, n=len(k), nl=nl, age_check_maxdev_pct=100 * dev,
                 ni_ratio_median=float(np.median(mis)), ni_ratio_min=float(mis.min()), ni_ratio_max=float(mis.max()),
                 err_dev_median_pct=float(np.median(np.abs(edev))), err_dev_max_pct=float(np.max(np.abs(edev))),
-                etch_code=ecode, comp_code=ccode, comp_value=cval, name=name)
+                etch_code=ecode, comp_code=ccode, comp_value=cval, name=name, proj_used=proj, proj_note=proj_note,
+                n_no_angle=int(L["cang"].isna().sum()) if (len(L) and proj in (1, -1)) else 0)
     return _j(dict(text=text, diag=diag))
 
 
@@ -2245,6 +2251,9 @@ def earthbank_xlsx(cfg_json, excl_json, opts_json="{}", template_path="", only_c
             cc["excluded"] = excl.get(s_["name"], STATE["grains"].loc[STATE["grains"]["bad"], "id"].tolist())
             cc["lexcluded"] = cfg.get("lex_by_sheet", {}).get(s_["name"], [])
             compute(cc)
+            if not STATE["res"]["S"].get("n"):
+                errs.append(f"{s_['name']}: no grains in the age")
+                continue
             r = _eb_sample_rows(o, cfg.get("meta_by_sheet", {}).get(s_["name"], {}))
             if r["dp"]["datapointName"] in names:
                 r["dp"]["datapointName"] = f"{r['dp']['datapointName']}_{s_['name']}"
