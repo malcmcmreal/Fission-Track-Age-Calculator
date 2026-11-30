@@ -6,8 +6,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FT Age Calculator – LA-ICP-MS fission-track ages in the browser</title>
   <meta name="description" content="Calculate LA-ICP-MS fission-track single-grain, pooled and central ages, with radial plots, age distributions and track lengths, using Python and matplotlib in your browser. Your data never leaves your computer.">
-  <link rel="stylesheet" href="style.css?v=13">
-  <link rel="stylesheet" href="ftac.css?v=13">
+  <link rel="stylesheet" href="style.css?v=14">
+  <link rel="stylesheet" href="ftac.css?v=14">
   <script src="https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.js"></script>
 </head>
 <body>
@@ -423,8 +423,8 @@
           </details>
           <details class="sec">
             <summary>EarthBank upload</summary>
-            <p class="hint">Fills the EarthBank FT Datapoint template (v2026-11-04) for every sample in the workbook: one datapoint per sample (central/pooled ages, P(χ²), dispersion, U, Dpar, rmr0, MTL), single-grain counts and ages, lengths and binned lengths, plus the constants as datapoint props. Each sample uses the grains and lengths you removed for it; sheets you haven't opened leave out “Bad? = Yes” grains. Calculate the whole suite first.</p>
-            <div class="row"><label for="eb_lab">Laboratory</label><input type="text" id="eb_lab" data-eb placeholder="as registered in EarthBank"></div>
+            <p class="hint">Fills the EarthBank FT Datapoint template (v2026-11-04) for every sample in the workbook: one datapoint per sample (central/pooled ages, P(χ²), dispersion, U, Dpar, rmr0, MTL), single-grain counts and ages, lengths and binned lengths, plus the constants as datapoint props. Each sample uses the grains and lengths you removed for it; sheets you haven't opened leave out “Bad? = Yes” grains. Calculate the whole suite first. Values are rounded to EarthBank's field precision; lab, analyst, date and etch conditions come from each sheet's metadata (with your edits) unless set below; Type T/C in the sheet → TINT/TINCLE.</p>
+            <div class="row"><label for="eb_lab" title="Leave blank to use each sheet's Lab metadata (default Melbourne Thermochronology)">Laboratory</label><input type="text" id="eb_lab" data-eb placeholder="from each sheet's Lab"></div>
             <div class="row"><label for="eb_instrument">Instrument</label><input type="text" id="eb_instrument" data-eb placeholder="registered coupled LA-ICP-MS system"></div>
             <div class="row"><label for="eb_analyst">Analyst ORCID</label><input type="text" id="eb_analyst" data-eb placeholder="0000-0000-0000-0000"></div>
             <div class="row"><label for="eb_funding">Funding</label><input type="text" id="eb_funding" data-eb></div>
@@ -434,9 +434,10 @@
             <div class="row"><label for="eb_method">Counting</label><select id="eb_method" data-eb><option>Digital</option><option>Manual</option><option>Unknown</option></select></div>
             <div class="row"><label for="eb_software">Software</label><select id="eb_software" data-eb><option>FastTracks</option><option>Other</option><option>Unknown</option></select></div>
             <div class="row"><label for="eb_algorithm">Algorithm</label><select id="eb_algorithm" data-eb><option value="">–</option><option>Coincidence Mapping</option><option>AI-Track-tive</option><option>None</option><option>Other</option><option>Unknown</option></select></div>
-            <div class="row"><label for="eb_track_type">Track type</label><select id="eb_track_type" data-eb><option>Confined Track</option><option>TINT</option><option>TINCLE</option><option>Unknown</option></select></div>
-            <div class="row"><label for="eb_etch_time">Etch time (s)</label><input type="number" id="eb_etch_time" data-eb value="20" step="1"></div>
-            <div class="row"><label for="eb_etch_temp">Etch T (°C)</label><input type="number" id="eb_etch_temp" data-eb value="21" step="0.5"></div>
+            <div class="row"><label for="eb_track_type" title="Used when the sheet's Type column is blank or unrecognised; T → TINT, C → TINCLE, S → Semi-track">Track type</label><select id="eb_track_type" data-eb><option>Confined Track</option><option>TINT</option><option>TINCLE</option><option>Semi-track</option><option>Unknown</option></select></div>
+            <div class="row"><label for="eb_etch_time" title="Used only when the sheet's Etch Time metadata is blank">Etch time (s)</label><input type="number" id="eb_etch_time" data-eb value="20" step="1"></div>
+            <div class="row"><label for="eb_etch_temp" title="Used only when the sheet's Etch Temp metadata is blank">Etch T (°C)</label><input type="number" id="eb_etch_temp" data-eb value="21" step="0.5"></div>
+            <label class="check"><input type="checkbox" id="eb_cf" data-eb> Cf-irradiated lengths</label>
             <label class="check"><input type="checkbox" id="eb_include_removed" data-eb> Also list removed grains/lengths (commented, not in the ages)</label>
             <label class="check"><input type="checkbox" id="eb_binned" data-eb checked> Binned length sheet</label>
             <label class="check"><input type="checkbox" id="eb_props" data-eb checked> Constants as datapoint props</label>
@@ -509,6 +510,6 @@
     <a href="https://github.com/malcmcmreal/Fission-Track-Age-Calculator">source on GitHub</a> ·
     runs on <a href="https://pyodide.org">Pyodide</a>, styled after <a href="https://malcmcmreal.github.io/sciplot/">SciPlot</a>
   </footer>
-  <script src="app.js?v=13"></script>
+  <script src="app.js?v=14"></script>
 </body>
 </html>

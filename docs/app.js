@@ -1,7 +1,7 @@
 // FT Age Calculator front end. The maths and figures live in ftcalc.py (run by Pyodide);
 // this file handles the controls, file loading, the results/table and the clickable figure.
 
-const PY_VERSION = 13;              // bump with ?v= in index.html when ftcalc.py changes
+const PY_VERSION = 14;              // bump with ?v= in index.html when ftcalc.py changes
 const LS_KEY = 'ftac-settings-v1';
 const LS_META = 'ftac-meta-defaults';
 const $ = (id) => document.getElementById(id);
@@ -600,10 +600,14 @@ $('xEarthBank').addEventListener('click', async () => {
     }
   } catch (e) { status('Ready', 'ok'); showError(e); return; }
   busy(() => {
-    const r = JSON.parse(F.earthbank_xlsx(JSON.stringify({ ...getCfg(), lex_by_sheet: lexcl }), JSON.stringify(excl), JSON.stringify(ebOpts()), '/home/pyodide/app/eb_template.xlsx'));
+    const r = JSON.parse(F.earthbank_xlsx(JSON.stringify({ ...getCfg(), lex_by_sheet: lexcl, meta_by_sheet: metaEdits }), JSON.stringify(excl), JSON.stringify(ebOpts()), '/home/pyodide/app/eb_template.xlsx'));
     download(`${(book.name || 'workbook').replace(/\.\w+$/, '')}_EarthBank_FTDatapoint.xlsx`, r.xlsx, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res = call('compute', JSON.stringify(getCfg()));
-    if (r.errors.length) showError('Skipped: ' + r.errors.join('; '));
+    const msg = [];
+    if (r.errors.length) msg.push('Skipped: ' + r.errors.join('; '));
+    if (r.warnings.length) msg.push('EarthBank precision check – ' + r.warnings.join('; '));
+    if (msg.length) showError(msg.join('\n'));
+    status(`EarthBank: ${r.samples.length} samples, ${r.counts.FTSingleGrain || 0} grains, ${r.counts.FTLengthData || 0} lengths`, 'ok');
   });
 });
 
@@ -678,7 +682,7 @@ $('qqDl').addEventListener('click', () => busy(() => {
   download(`${r.diag.name}_QTQt.txt`, r.text, 'text/plain', false);
 }));
 $('qqZip').addEventListener('click', () => busy(() => {
-  const r = JSON.parse(F.qtqt_zip(JSON.stringify({ ...getCfg(), lex_by_sheet: lexcl }), JSON.stringify(excl), JSON.stringify(qqOpts())));
+  const r = JSON.parse(F.qtqt_zip(JSON.stringify({ ...getCfg(), lex_by_sheet: lexcl, meta_by_sheet: metaEdits }), JSON.stringify(excl), JSON.stringify(qqOpts())));
   if (!r.files.length) throw new Error('No samples could be written. ' + r.errors.join('; '));
   download(`${(book.name || 'workbook').replace(/\.\w+$/, '')}_QTQt.zip`, r.zip, 'application/zip');
   res = call('compute', JSON.stringify(getCfg()));

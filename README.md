@@ -37,13 +37,26 @@ The web app (in [`docs/`](docs/)) is a browser version of the Simple GUI noteboo
    - CSVs of the single-grain ages, the lengths, and this sample's one-row pooled summary.
    - A `pooled_age_summary.csv` for every sample in the workbook.
    - An **IsoplotR session file** (`.json`) and an IsoplotR CSV for R (see below).
-   - An **EarthBank upload workbook** for the whole suite, made by filling the FT Datapoint template v2026-11-04 ([`docs/templates/EarthBank_FTDatapoint_template.xlsx`](docs/templates/EarthBank_FTDatapoint_template.xlsx)). It is written only once, after every sample has been calculated, with each sample's own grain and length removals:
-     - *FT Datapoints*: one row per sample with N, area, ρs, Ns, U, Dpar, rmr0/κ (κ = 1.04 − rmr0), P(χ²), dispersion (as 0–1), central and pooled ages ±1σ, MTL, SE, SD, etchant and etch conditions. The age equation is "Absolute Dating via Direct U Determination", or the ζ-calibration entry if ξ was calibrated. The removed grains and their reasons go in the age comment.
-     - *FTCountData* and *FTSingleGrain*: the grains in the age, with their ages ±1σ. Removed grains are optional, listed with a comment.
-     - *FTLengthData* and *FTBinnedLengthData*: the lengths in the MTL.
-     - *Datapoint Props*: R, ξ, ζ, constants, methods, the removed grains, the projected MTL, IGSN and coordinates.
+   - An **EarthBank upload workbook** for the whole suite, made by filling the FT Datapoint template v2026-11-04 ([`docs/templates/EarthBank_FTDatapoint_template.xlsx`](docs/templates/EarthBank_FTDatapoint_template.xlsx)). It is written only once, after every sample has been calculated, with each sample's own grain and length removals and metadata edits.
+     - *FT Datapoints*, one row per sample:
+       - N, area, ρs, Ns, U ± SD, and Dpar ± SE with its count;
+       - rmr0/κ (κ = 1.04 − rmr0) and the rmr0 equation;
+       - P(χ²) and dispersion (0–1);
+       - mean (± SE), central and pooled ages, all ±1σ;
+       - MTL, its SE and SD, and the number of tracks;
+       - etchant, etch time and etch temperature;
+       - R, λ (Jaffey et al. 1971), λf (Holden & Hoffman 2000; Spadavecchia & Hahm 1967 if 8.46e-17), q and Cf irradiation;
+       - the age equation: "Absolute Dating via Direct U Determination", or "Zeta-Calibration…" if ξ was calibrated. In that case ζ = 2ξ (yr cm², Vermeesch 2017 Eq. 7) replaces R, λf and q.
 
-     Lab, instrument, ORCID, funding, DOI, batch, mount, counting method and software, track type, and etch time and temperature are set in the export tab (and remembered). Lab and instrument must match EarthBank's registered names.
+       The age comment gives the method and the removed grains with their reasons.
+     - *FTCountData* and *FTSingleGrain*: the grains in the age. U errors are typed as 1 standard error (half the 2SE input) and ages as 1σ. Removed grains are optional, listed with a comment.
+     - *FTLengthData*: the lengths in the MTL. The sheet's Type column is mapped T → TINT, C → TINCLE, S → Semi-track; anything else gets the default.
+     - *FTBinnedLengthData*: 1 µm bins of the unprojected lengths.
+     - *Datapoint Props*: things the template has no column for, such as IGSN, coordinates, c-axis projected MTL/SE/SD, mean eU, Th and Cl, ξ, ζ, the constants, the standards, spot size and the removed grains.
+
+     Every number is rounded to the precision in EarthBank's field table (FTDataPoint_Tables): for example ages 0.1 Ma, Dpar 0.01 µm, rmr0 1e-5, area 1e-9 cm², dispersion 0.01. Any value with more digits than the field length allows is reported after export. For ρs (8, 6) that is every real density, so the table probably intends something else there.
+
+     Lab, analyst, date and etch conditions come from each sheet's metadata. Lab defaults to Melbourne Thermochronology (the template's "Thermochronolgy" spelling is corrected on reading) and can be edited per sheet. Instrument, ORCID, funding, DOI, batch, mount, counting method and software, and the default track type are set in the export tab. Lab and instrument must match EarthBank's registered names.
 8. **IsoplotR export** (Export tab): the current sample as an IsoplotR session file (`.json`). In IsoplotR (online or local GUI), click **Open**, choose the file, then **PLOT**. Everything is converted:
    - fission tracks, LA-ICP-MS (format 2), radial plot;
    - U errors given at 2σ with `ierr = 2` (the 1σ used here is doubled, whatever the sheet's 2SE/1SE setting);

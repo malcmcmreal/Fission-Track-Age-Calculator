@@ -43,6 +43,8 @@ DEFAULT_CFG = dict(R=7.17e-4, q=0.93, d=3.21, M=238.051, ld=1.55125e-10, lf=8.52
 # ²³⁸U atoms per total-U mass: IsoplotR's absolute ζ uses M(U) × (1 + 238U/235U)/(238U/235U)
 U_NAT, U238_U235 = 238.02891, 137.818
 
+DEFAULT_LAB = "Melbourne Thermochronology"
+
 META_KEYS = ["Sample", "IGSN", "Analyst", "Collector", "Rock", "Country", "Region", "Lat",
              "Long", "Elevation", "Primary Std.", "Sec. Std.", "Mean Sec. Std.",
              "Sec. Std. Error", "Spot Size", "Lab", "Etchant", "Etch Time", "Etch Temp",
@@ -555,6 +557,9 @@ def _parse(raw):
                     v = pd.Timestamp(v).strftime("%d/%m/%Y")
                 meta[k.strip()] = None if (v is None or (isinstance(v, float) and np.isnan(v))) else v
     # aliases used by the notebook
+    lab = str(meta.get("Lab") or "").strip()
+    if not lab or lab.lower().replace(" ", "") in ("melbournethermochronolgy", "melbournethermochronology"):
+        meta["Lab"] = DEFAULT_LAB                         # lab default (also fixes the template's misspelling)
     if "Sec. 2SE" in meta and "Sec. Std. Error" not in meta:
         meta["Sec. Std. Error"] = meta["Sec. 2SE"]
 
@@ -1995,7 +2000,7 @@ def qtqt_zip(cfg_json, excl_json, opts_json="{}"):
                 cc["excluded"] = excl.get(s_["name"], STATE["grains"].loc[STATE["grains"]["bad"], "id"].tolist())
                 cc["lexcluded"] = cfg.get("lex_by_sheet", {}).get(s_["name"], [])
                 compute(cc)
-                r = json.loads(qtqt_file(opts_json, "{}"))
+                r = json.loads(qtqt_file(opts_json, cfg.get("meta_by_sheet", {}).get(s_["name"], {})))
                 fn = f"{r['diag']['name']}_QTQt.txt"
                 zf.writestr(fn, r["text"])
                 names.append(fn)
@@ -2012,8 +2017,43 @@ def qtqt_zip(cfg_json, excl_json, opts_json="{}"):
 
 EB_DEFAULTS = dict(lab="", analyst="", instrument="", funding="", literature="", batch="", method="Digital",
                    software="FastTracks", algorithm="", unc="1 sigma", etch_time=20.0, etch_temp=21.0,
-                   track_type="Confined Track", include_removed=False, binned=True, props=True, mount="")
-EB_TRACK_TYPES = {"confined track", "tint", "tincle", "semi-track", "unknown"}
+                   track_type="Confined Track", include_removed=False, binned=True, props=True, mount="", cf=False)
+
+# EarthBank FT field formats (FTDataPoint_Tables.xlsx): technical name -> (length, precision); precision = decimals.
+EB_FMT = {
+    "dp": dict(noOfGrains=(3, 0), area=(10, 9), rhod=(8, 6), nd=(4, 0), rhoS=(8, 6), ns=(4, 0), rhoi=(8, 6), ni=(4, 0),
+               uCont=(8, 2), uStandardDeviation=(8, 2), uCaRatio=(6, 5), uCaRatioStandardDeviation=(6, 5),
+               dPar=(3, 2), dParStandardError=(3, 2), dParNumTotal=(5, 0), dPer=(3, 2), dPerStandardError=(3, 2),
+               dPerNumTotal=(5, 0), rmr0=(6, 5), rmr0StandardDeviation=(6, 5), kParameter=(6, 5),
+               kParameterStandardDeviation=(6, 5), chi2pct=(4, 1), dispersion=(3, 2), meanAgeMa=(5, 1),
+               meanUncertaintyMa=(5, 1), centralAgeMa=(5, 1), centralAgeUncertaintyMa=(5, 1), pooledAgeMa=(5, 1),
+               pooledAgeUncertaintyMa=(5, 1), popAgeMa=(5, 1), popAgeUncertaintyMa=(5, 1), mtl=(4, 2), mtl1se=(4, 2),
+               nTracks=(3, 0), stdDevMu=(3, 1), etchingTime=(6, 0), etchingTemp=(4, 1), zetaCalibration=(4, 1),
+               zetaUncertainty=(3, 1), etchableRange=(4, 2), qEfficiencyFactor=(3, 2)),
+    "count": dict(area=(10, 9), rhoS=(8, 6), ns=(4, 0), rhoi=(8, 6), ni=(4, 0), dPar=(3, 2), dParUncertainty=(3, 2),
+                  dParNum=(5, 0), dPer=(3, 2), dPerUncertainty=(3, 2), dPerNum=(5, 0)),
+    "single": dict(etchingTime=(6, 0), uCont=(8, 2), uUncertainty=(8, 2), uCaRatio=(6, 5), uCaRatioUncertainty=(6, 5),
+                   rmr0=(6, 5), kParameter=(6, 5), ageMa=(5, 1), ageUncertaintyMa=(5, 1)),
+    "lens": dict(etchingTime=(6, 0), apparentLength=(4, 2), correctedZDepth=(4, 2), trackLength=(4, 2), azimuth=(5, 2),
+                 dip=(4, 2), cAxisAngle=(4, 2), cAxisCorrectedLength=(4, 2), dPar=(3, 2), dParUncertainty=(3, 2),
+                 dParNum=(5, 0), dPer=(3, 2), dPerUncertainty=(3, 2), dPerNum=(5, 0), rmr0=(6, 5), kParameter=(6, 5)),
+    "binned": dict(dict(etchingTime=(6, 0), dParAvg=(3, 2), dParError=(3, 2), dParNumTotal=(5, 0), dPer=(3, 2),
+                        dPerError=(3, 2), dPerNumTotal=(5, 0)), **{f"i{i}x{i + 1}": (2, 0) for i in range(20)}),
+}
+# controlled vocabularies, spelled as in the upload template's Lookup Table
+EB_LISTS = dict(
+    unc=["1 sigma", "2 sigma", "95% confidence", "1 standard error", "2 standard error", "Other", "Unknown"],
+    method=["Digital", "Manual", "Unknown"], software=["FastTracks", "Other", "Unknown"],
+    algorithm=["Coincidence Mapping", "AI-Track-tive", "None", "Other", "Unknown"],
+    track=["Confined Track", "TINT", "TINCLE", "Semi-track", "Unknown"],
+    etchant=["10% HNO3", "2% HNO3", "2.5% HNO3", "5.5M HNO3", "5% HNO3", "5M HNO3", "6.5% HNO3", "6M HCl", "7% HNO3",
+             "HF-HNO3-HCl-H2O (1:2:3:6)", "HNO3 (unknown molarity)", "NaOH", "NaOH-KOH eutectic", "Saturated NaOH",
+             "Other", "Unknown"],
+    mineral=["Apatite", "Zircon", "Titanite", "Monazite", "Glass"],
+)
+EB_TRACK_MAP = {"t": "TINT", "tint": "TINT", "c": "TINCLE", "tincle": "TINCLE", "s": "Semi-track", "semi": "Semi-track",
+                "semi-track": "Semi-track", "semitrack": "Semi-track", "confined": "Confined Track",
+                "confined track": "Confined Track", "unknown": "Unknown"}
 
 
 def _eb_num(v):
@@ -2022,6 +2062,51 @@ def _eb_num(v):
         return v if np.isfinite(v) else None
     except (TypeError, ValueError):
         return None
+
+
+def _eb_first_num(v):
+    """First number in a metadata string such as '20s' or '21C'."""
+    import re
+    m_ = re.search(r"[-+]?\d+(?:\.\d+)?", str(v or ""))
+    return float(m_.group()) if m_ else None
+
+
+def _eb_date(v):
+    if v in (None, ""):
+        return None
+    try:
+        return pd.to_datetime(v, dayfirst=True).to_pydatetime()
+    except Exception:
+        return str(v)
+
+
+def _eb_format(kind, rec, warn):
+    """Round each numeric field to its EarthBank precision; note values with more integer digits than length allows."""
+    fmt = EB_FMT.get(kind, {})
+    for k, v in list(rec.items()):
+        if k not in fmt or v is None or isinstance(v, str):
+            continue
+        L_, P_ = fmt[k]
+        v = float(v)
+        rec[k] = int(round(v)) if P_ == 0 else round(v, P_)
+        ndig = len(str(int(abs(round(v, P_))))) if abs(v) >= 1 else 0
+        if ndig > L_ - P_:
+            w = warn.setdefault(k, [0, L_, P_, v])
+            w[0] += 1
+            w[3] = max(w[3], abs(v))
+    return rec
+
+
+def _eb_lambda(c):
+    ld = "Jaffey et al. (1971)" if abs(c["ld"] - 1.55125e-10) < 1e-15 else "Other"
+    lf = c["lf"]
+    if abs(lf - 8.46e-17) < 5e-20:
+        lfn = "Spadavecchia & Hahm (1967)"
+    elif 7.9e-17 <= lf <= 8.7e-17:
+        lfn = "Holden & Hoffman (2000)"                      # 7.9–8.7e-17 /yr; 8.52e-17 is the usual value
+    else:
+        lfn = "Other"
+    return ld, lfn
 
 
 def _eb_sample_rows(o, meta_over=None):
@@ -2040,18 +2125,30 @@ def _eb_sample_rows(o, meta_over=None):
         rmr0eq = "Carlson et al., 1999"
     else:
         rmr0eq = "Ketcham et al., 2007 (chemistry)" if meas_rmr0 else "Ketcham et al., 2007 (Dpar)"
+    calibrated = c.get("xi_mode") == "calibrated" and bool(c.get("xi_cal"))
     removed_txt = "; ".join(f"{r.id} ({r.reason})" if str(r.reason or "").strip() else str(r.id) for r in rm.itertuples())
-    comment = (f"LA-ICP-MS ξ method (Hasebe et al. 2004), ξ = {S['xi']:.4e}, R = {S['R_mean']:.3f} µm; central age "
-               f"{c['ca_method']}; {len(rm)} grain(s) removed from the age" + (f": {removed_txt}" if removed_txt else "") +
+    comment = (f"LA-ICP-MS {'ζ-calibrated' if calibrated else 'absolute'} ξ method (Hasebe et al. 2004), ξ = {S['xi']:.4e} yr cm² ppm"
+               + ("" if calibrated else f", R = {S['R_mean']:.3f} µm") + f"; central age {c['ca_method']}; "
+               f"{len(rm)} grain(s) removed from the age" + (f": {removed_txt}" if removed_txt else "") +
                (f"; {int(S.get('l_excluded', 0))} length(s) removed" if S.get("l_excluded") else ""))
     lv = L["true"].dropna() if len(L) else pd.Series(dtype=float)
+    et = _eb_first_num(m.get("Etch Time"))
+    etmp = _eb_first_num(m.get("Etch Temp"))
+    et = et if et is not None else _eb_num(o.get("etch_time"))
+    etmp = etmp if etmp is not None else _eb_num(o.get("etch_temp"))
+    lam, lamf = _eb_lambda(c)
+    ages = k["age"]
+    xi_err = float(c.get("xi_err") or 0)
+    etch = c["etchant"] if c["etchant"] in EB_LISTS["etchant"] else "Other"
+    mineral = c["mineral"] if c["mineral"] in EB_LISTS["mineral"] else None
     dp = dict(
         datapointName=key, sampleName=key, description=m.get("Rock") or None, literature=o.get("literature") or None,
-        instrumentName=o.get("instrument") or None, laboratory=o.get("lab") or None, analyst=o.get("analyst") or None,
-        funding=o.get("funding") or None, analysisDate=m.get("Date") or None, mineral=c["mineral"],
-        batchID=o.get("batch") or None, ftCharacterisationMethod=o.get("method") or None,
-        ftAnalyticalSoftware=o.get("software") or None, ftAnalyticalAlgorithm=o.get("algorithm") or None,
-        ftUDeterminationTechnique="LA-ICP-MS", noOfGrains=int(S["n"]), area=_eb_num(S["area_tot"]),
+        instrumentName=o.get("instrument") or None, laboratory=(o.get("lab") or m.get("Lab") or DEFAULT_LAB),
+        analyst=o.get("analyst") or m.get("Analyst") or None, funding=o.get("funding") or None,
+        analysisDate=_eb_date(m.get("Date")), mineral=mineral, batchID=o.get("batch") or None,
+        ftCharacterisationMethod=o.get("method") or None, ftAnalyticalSoftware=o.get("software") or None,
+        ftAnalyticalAlgorithm=o.get("algorithm") or None, ftUDeterminationTechnique="LA-ICP-MS",
+        noOfGrains=int(S["n"]), area=_eb_num(S["area_tot"]),
         rhoS=_eb_num(S["ns_tot"] / S["area_tot"]) if S["area_tot"] else None, ns=int(S["ns_tot"]),
         uCont=_eb_num(S["U_mean"]), uStandardDeviation=_eb_num(S["U_sd"]),
         dPar=_eb_num(S["dpar_mean"]), dParStandardError=_eb_num(S["dpar_sd"] / math.sqrt(n_dp)) if n_dp > 1 else None,
@@ -2059,14 +2156,23 @@ def _eb_sample_rows(o, meta_over=None):
         rmr0=_eb_num(rmr0v.mean()), rmr0StandardDeviation=_eb_num(rmr0v.std(ddof=1)) if rmr0v.notna().sum() > 1 else None,
         kParameter=_eb_num(1.04 - rmr0v.mean()), kParameterStandardDeviation=_eb_num(rmr0v.std(ddof=1)) if rmr0v.notna().sum() > 1 else None,
         rmr0Equation=rmr0eq, chi2pct=_eb_num(S["p"]), dispersion=_eb_num(S["disp"] / 100),
-        ftAgeEquation="Zeta-Calibration for Direct U Determination" if c.get("xi_mode") == "cal" else "Absolute Dating via Direct U Determination",
+        ftAgeEquation="Zeta-Calibration for Direct U Determination" if calibrated else "Absolute Dating via Direct U Determination",
+        meanAgeMa=_eb_num(ages.mean()), meanUncertaintyMa=_eb_num(ages.std(ddof=1) / math.sqrt(len(ages))) if len(ages) > 1 else None,
         centralAgeMa=_eb_num(S["central"]), centralAgeUncertaintyMa=_eb_num(S["central_se"]),
         pooledAgeMa=_eb_num(S["pooled"]), pooledAgeUncertaintyMa=_eb_num(S["pooled_se"]),
         ageUncertaintyType="1 sigma", ageComment=comment,
         mtl=_eb_num(S["mtl"]) if len(lv) else None, mtl1se=_eb_num(S["mtl_se"]) if len(lv) > 1 else None,
         nTracks=int(len(lv)) or None, stdDevMu=_eb_num(S["mtl_sd"]) if len(lv) > 1 else None,
-        etchant=c["etchant"], etchingTime=_eb_num(o.get("etch_time")), etchingTemp=_eb_num(o.get("etch_temp")),
+        etchant=etch, etchingTime=et, etchingTemp=etmp,
+        # Vermeesch (2017) Eq. 7: t = ln(1 + ½λζρs/U)/λ, so ζ = 2ξ (yr cm², U in ppm)
+        zetaCalibration=_eb_num(2 * S["xi"]) if calibrated else None,
+        zetaUncertainty=_eb_num(2 * S["xi"] * xi_err / 100) if calibrated and xi_err > 0 else None,
+        zetaUncertaintyType="1 sigma" if calibrated and xi_err > 0 else None,
+        etchableRange=None if calibrated else _eb_num(S["R_mean"]), lambda_=lam,
+        lambdaF=None if calibrated else lamf, qEfficiencyFactor=None if calibrated else _eb_num(c["q"]),
+        cfIrradiation="Yes" if o.get("cf") else "No",
     )
+    dp["lambda"] = dp.pop("lambda_")
     mount = o.get("mount") or None
     grains = pd.concat([k, rm]) if o.get("include_removed") else k
     count, single = [], []
@@ -2074,15 +2180,16 @@ def _eb_sample_rows(o, meta_over=None):
         out = "" if r.incl else f"Removed from the sample age{': ' + str(r.reason) if str(r.reason or '').strip() else ''}"
         note = "; ".join(x for x in (str(r.note or "").strip() if str(r.note) != "nan" else "", out) if x) or None
         count.append(dict(datapointName=key, grainName=str(r.id), area=_eb_num(r.area),
-                          rhoS=_eb_num(r.ns / r.area) if r.area else None, ns=int(r.ns),
+                          rhoS=_eb_num(r.ns / r.area) if r.area else None, ns=int(r.ns) if _eb_num(r.ns) is not None else None,
                           dPar=_eb_num(r.dpar), dParUncertainty=_eb_num(r.dpar_sd),
                           uncertaintyType="1 sigma" if _eb_num(r.dpar_sd) is not None else None, comment=note))
         rv = r.rmr0 if _eb_num(r.rmr0) is not None else r.rmr0D
-        single.append(dict(datapointName=key, grainName=str(r.id), mountID=mount, etchingTime=_eb_num(o.get("etch_time")),
-                           uCont=_eb_num(r.u), uUncertainty=_eb_num(r.sU), uUncertaintyType="1 sigma",
+        single.append(dict(datapointName=key, grainName=str(r.id), mountID=mount, etchingTime=et,
+                           uCont=_eb_num(r.u), uUncertainty=_eb_num(r.sU),
+                           uUncertaintyType=("1 standard error" if c["uerr"] in ("2se", "1se") else "1 sigma") if _eb_num(r.sU) is not None else None,
                            rmr0=_eb_num(rv), kParameter=_eb_num(1.04 - rv) if _eb_num(rv) is not None else None,
-                           ageMa=_eb_num(r.age), ageUncertaintyMa=_eb_num(r.age_se), ageUncertaintyType="1 sigma",
-                           comment=note))
+                           ageMa=_eb_num(r.age), ageUncertaintyMa=_eb_num(r.age_se),
+                           ageUncertaintyType="1 sigma" if _eb_num(r.age) is not None else None, comment=note))
     lens = []
     Ls = [(L, "")]
     if o.get("include_removed") and Lrm is not None and len(Lrm):
@@ -2090,13 +2197,13 @@ def _eb_sample_rows(o, meta_over=None):
     tdef = o.get("track_type") or "Confined Track"
     for LL, flag in Ls:
         for r in LL.itertuples():
-            tt = str(r.type).strip() if str(r.type).strip().lower() in EB_TRACK_TYPES else tdef
+            tt = EB_TRACK_MAP.get(str(r.type).strip().lower(), tdef) if o.get("track_map", True) else tdef
             rv = _eb_num(getattr(r, "rmr0D", None))
             why = str(getattr(r, "lreason", "") or "")
             cm = "; ".join(x for x in (str(r.lnote).strip() if str(r.lnote) not in ("nan", "None") else "",
                                        ("Removed from the MTL" + (f": {why}" if why and why != "nan" else "")) if flag else "") if x) or None
-            lens.append(dict(datapointName=key, grainName=str(r.lid), trackID=str(r.lno), trackType=tt, mountID=mount,
-                             etchingTime=_eb_num(o.get("etch_time")), apparentLength=_eb_num(r.length),
+            lens.append(dict(datapointName=key, grainName=str(r.lid), trackID=str(int(r.lno)) if _eb_num(r.lno) is not None else None,
+                             trackType=tt, mountID=mount, etchingTime=et, apparentLength=_eb_num(r.length),
                              correctedZDepth=_eb_num(r.zdepth), trackLength=_eb_num(r.true), azimuth=_eb_num(r.azimuth),
                              dip=_eb_num(r.dip), cAxisAngle=_eb_num(r.cang), cAxisCorrectedLength=_eb_num(r.lc),
                              dPar=_eb_num(r.ldpar), dParUncertainty=_eb_num(r.ldpar_sd),
@@ -2105,23 +2212,34 @@ def _eb_sample_rows(o, meta_over=None):
     binned = []
     if o.get("binned", True) and len(lv):
         h = np.histogram(lv.clip(0, 19.999), bins=np.arange(0, 21))[0]
-        b = dict(datapointName=key, mountID=mount, etchingTime=_eb_num(o.get("etch_time")))
+        b = dict(datapointName=key, mountID=mount, etchingTime=et)
         b.update({f"i{i}x{i + 1}": int(h[i]) for i in range(20)})
         ld = L["ldpar"].dropna()
         b.update(dParAvg=_eb_num(ld.mean()) if len(ld) else None,
                  dParError=_eb_num(ld.std(ddof=1) / math.sqrt(len(ld))) if len(ld) > 1 else None,
-                 dParNumTotal=int(len(ld)) or None, uncertaintyType="1 standard error" if len(ld) > 1 else None)
+                 dParNumTotal=int(len(ld)) or None, uncertaintyType="1 standard error" if len(ld) > 1 else None,
+                 comment="Not c-axis projected")
         binned.append(b)
     props = []
     if o.get("props", True):
-        for nm, v in (("R [µm]", S["R_mean"]), ("ξ (LA-ICP-MS)", S["xi"]), ("ζ (IsoplotR, 200ξ)", S["zeta_isoplotr"]),
+        for nm, v in (("IGSN", m.get("IGSN")), ("Latitude", m.get("Lat")), ("Longitude", m.get("Long")),
+                      ("Elevation [m]", m.get("Elevation")), ("Rock type", m.get("Rock")),
+                      ("FT age type reported", "Central" if S.get("chi_pass") is False else "Central (pooled also given)"),
+                      ("c-Axis Corrected MTL [µm]", _eb_num(round(S["lc_mean"], 2)) if _eb_num(S.get("lc_mean")) else None),
+                      ("c-Axis Corrected MTL Standard Error [µm]", _eb_num(round(S["lc_se"], 2)) if _eb_num(S.get("lc_se")) else None),
+                      ("c-Axis Corrected MTL Standard Deviation [µm]", _eb_num(round(S["lc_sd"], 1)) if _eb_num(S.get("lc_sd")) else None),
+                      ("c-Axis projection", f"Ketcham et al. (2007a), {S.get('cproj_label', '')}" if S.get("lc_n") else None),
+                      ("Mean eU [ppm] (U + 0.238Th + 0.0012Sm)", _eb_num(round(S["eU_mean"], 2)) if _eb_num(S.get("eU_mean")) else None),
+                      ("Mean Th [ppm]", _eb_num(round(S["Th_mean"], 2)) if _eb_num(S.get("Th_mean")) else None),
+                      ("Mean Cl [wt%]", _eb_num(round(S["cl_mean"], 3)) if _eb_num(S.get("cl_mean")) else None),
+                      ("ξ [yr cm² ppm]", round(S["xi"], 3)), ("ζ IsoplotR (200ξ) [Ma µm² ppm]", round(S["zeta_isoplotr"], 1)),
+                      ("R [µm]", round(S["R_mean"], 3)), ("R mode", c["r_mode"]),
                       ("λd [1/yr]", c["ld"]), ("λf [1/yr]", c["lf"]), ("q", c["q"]), ("d [g/cm³]", c["d"]), ("M [g/mol]", c["M"]),
                       ("Central age method", c["ca_method"]), ("Pooled age error", c["pooled_err"]),
-                      ("Input U error type", c["uerr"]), ("R mode", c["r_mode"]),
+                      ("Input U error type", c["uerr"]), ("U standard", m.get("Primary Std.")),
+                      ("Secondary U standard", m.get("Sec. Std.")), ("Spot size [µm]", m.get("Spot Size")),
                       ("Grains removed from age", removed_txt or "none"),
-                      ("Lengths removed from MTL", int(S.get("l_excluded", 0))),
-                      ("c-axis projected MTL [µm]", _eb_num(S.get("lc_mean"))), ("IGSN", m.get("IGSN") or None),
-                      ("Latitude", m.get("Lat")), ("Longitude", m.get("Long")), ("Elevation [m]", m.get("Elevation"))):
+                      ("Lengths removed from MTL", int(S.get("l_excluded", 0)))):
             if v not in (None, "") and not (isinstance(v, float) and not np.isfinite(v)):
                 props.append(dict(datapointName=key, propName=nm, propValue=v if isinstance(v, str) else float(v)))
     return dict(dp=dp, count=count, single=single, lens=lens, binned=binned, props=props)
@@ -2129,7 +2247,8 @@ def _eb_sample_rows(o, meta_over=None):
 
 def earthbank_xlsx(cfg_json, excl_json, opts_json="{}", template_path="", only_current=False):
     """Fill the EarthBank FT Datapoint upload template for every valid sheet (each with its own grain and length
-    removals): one datapoint row per sample, single-grain count + age rows, length rows, binned lengths and props."""
+    removals and metadata edits): one datapoint row per sample, single-grain count + age rows, length rows, binned
+    lengths and props. Numbers are rounded to EarthBank's precision (FTDataPoint_Tables)."""
     import openpyxl
     o = dict(EB_DEFAULTS)
     o.update(json.loads(opts_json) if isinstance(opts_json, str) else (opts_json or {}))
@@ -2147,7 +2266,7 @@ def earthbank_xlsx(cfg_json, excl_json, opts_json="{}", template_path="", only_c
             cc["excluded"] = excl.get(s_["name"], STATE["grains"].loc[STATE["grains"]["bad"], "id"].tolist())
             cc["lexcluded"] = cfg.get("lex_by_sheet", {}).get(s_["name"], [])
             compute(cc)
-            r = _eb_sample_rows(o)
+            r = _eb_sample_rows(o, cfg.get("meta_by_sheet", {}).get(s_["name"], {}))
             if r["dp"]["datapointName"] in names:
                 r["dp"]["datapointName"] = f"{r['dp']['datapointName']}_{s_['name']}"
                 for kk in ("count", "single", "lens", "binned", "props"):
@@ -2165,6 +2284,12 @@ def earthbank_xlsx(cfg_json, excl_json, opts_json="{}", template_path="", only_c
         compute(cc)
     if not rows:
         raise ValueError("No samples could be calculated. " + "; ".join(errs))
+    warn = {}
+    for r in rows:
+        _eb_format("dp", r["dp"], warn)
+        for kk in ("count", "single", "lens", "binned"):
+            for rec in r[kk]:
+                _eb_format(kk, rec, warn)
     wb = openpyxl.load_workbook(template_path)
     plan = (("FT Datapoints", "dp", 4, 5), ("FTCountData", "count", 4, 5), ("FTSingleGrain", "single", 4, 5),
             ("FTLengthData", "lens", 4, 5), ("FTBinnedLengthData", "binned", 4, 5), ("Datapoint Props", "props", 1, 2))
@@ -2180,12 +2305,17 @@ def earthbank_xlsx(cfg_json, excl_json, opts_json="{}", template_path="", only_c
             for rec in recs:
                 for name, v in rec.items():
                     if name in cols and v is not None:
-                        ws.cell(i, cols[name], v)
+                        cell = ws.cell(i, cols[name], v)
+                        if name == "analysisDate" and not isinstance(v, str):
+                            cell.number_format = "yyyy-mm-dd"
                 i += 1
         counts[sheet] = i - first
     buf = io.BytesIO()
     wb.save(buf)
-    return _j(dict(xlsx=base64.b64encode(buf.getvalue()).decode(), samples=names, counts=counts, errors=errs))
+    warnings = [f"{k}: {v[0]} value(s) exceed EarthBank length {v[1]}, precision {v[2]} (largest {v[3]:.4g})"
+                for k, v in sorted(warn.items())]
+    return _j(dict(xlsx=base64.b64encode(buf.getvalue()).decode(), samples=names, counts=counts, errors=errs,
+                   warnings=warnings))
 
 
 def batch(cfg_json, excl_json):
