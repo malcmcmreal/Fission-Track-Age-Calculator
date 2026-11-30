@@ -9,7 +9,7 @@ The web app (in [`docs/`](docs/)) is a browser version of the Simple GUI noteboo
 
 1. **Data:** drop in a workbook that uses the template ([`docs/templates/Blank Sheet.xlsx`](docs/templates/Blank%20Sheet.xlsx), one sample per sheet), or try the example. Pick the sample (sheet). The metadata (sample, lab, standards, etchant…) is read from rows 2–3 and can be edited for the exports.
 2. **Grains:** include or exclude grains by clicking them, either here, in the grain table, or on the figure. Grains marked `Bad? = Yes` start excluded. Grains with no area, no U (lost or below LOD) or no U error are removed automatically, with the reason shown.
-3. **Ages:** the central-age and pooled-error methods, whether the U error column is 2SE or 1SE, an optional ξ systematic error, the constants and ξ (with quick values for apatite, zircon and monazite), the etchant and rmr0/eCl models. A box compares the result with the original sheet's methods.
+3. **Ages:** the central-age and pooled-error methods, whether the U error column is 2SE or 1SE, an optional ξ systematic error, the constants and ξ (with quick values for apatite, zircon and monazite; R is entered in µm, 7.17 µm by default), the etchant and rmr0/eCl models. A box compares the result with the original sheet's methods.
 4. **Plot:** five figures, all matplotlib:
    - **Summary:** the four-panel figure from the notebook. Ages are coloured by eU, eCl or Dpar, or any other variable.
    - **Radial:** a Galbraith radial plot.
@@ -24,6 +24,16 @@ The web app (in [`docs/`](docs/)) is a browser version of the Simple GUI noteboo
    - The summary workbook, laid out like the notebook export, with sheets for removed grains, variables, settings, the single-grain body, raw lengths and a QTQt copy-paste sheet.
    - CSVs of the single-grain ages, the lengths, and this sample's one-row pooled summary.
    - A `pooled_age_summary.csv` for every sample in the workbook.
+   - An **IsoplotR session file** (`.json`) and an IsoplotR CSV for R (see below).
+7. **Open in IsoplotR** (button at the bottom left): opens [IsoplotR](https://isoplotr.es.ucl.ac.uk/) in a new tab and downloads the current sample as an IsoplotR session file. In IsoplotR, click **Open**, choose the file, then **PLOT**. Browsers don't allow one website to fill in another site's page, so the session file (IsoplotR's own Save/Open format) is the link. Everything is converted for you:
+   - fission tracks, LA-ICP-MS (format 2), radial plot;
+   - U errors given at 2σ with `ierr = 2` (whatever the sheet's 2SE/1SE setting, the 1σ used here is doubled);
+   - counted area cm² → µm²;
+   - ζ = 200·ξ (IsoplotR works in Ma, µm² and ppm), with any ξ systematic error as its 2σ uncertainty;
+   - spot size from the metadata (30 µm if blank);
+   - grains you excluded stay in the table but are marked `x` in `(omit)`; grain IDs go in `(comment)`.
+
+   The same data as a CSV runs in R with `read.data(f, method = "fissiontracks", format = 2, ierr = 2)`.
 
 Settings are remembered in the browser.
 

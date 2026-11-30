@@ -1009,6 +1009,42 @@ def pooled_row(meta_json="{}"):
     return _j(row)
 
 
+def isoplotr_session(meta_json="{}"):
+    """IsoplotR GUI session (.json, as its Save/Open buttons use) and an R read.data() CSV for the current sample.
+    LA-ICP-MS format 2: Ns, A (µm²), U (ppm) and its error given at 2σ (ierr = 2); ζ = 200·ξ (Ma, µm², ppm).
+    Grains the user excluded are kept but marked in IsoplotR's (omit) column; auto-removed grains are left out."""
+    R = STATE["res"]
+    S, c, g = R["S"], R["c"], R["g"]
+    m = _meta(meta_json)
+    ok = g[np.isfinite(g["age"]) & (g["area"] > 0) & (g["u"] > 0) & (g["sU"] > 0)]
+    ok = ok[ok["incl"] | ok["reason"].str.startswith("User")]
+    try:
+        spot = float(str(m.get("Spot Size") or "").replace("µm", "").replace("um", "").strip())
+    except ValueError:
+        spot = 30.0
+    zeta = 200 * S["xi"]
+    zeta_err2 = 2 * zeta * c["xi_err"] / 100.0           # 2σ, because ierr = 2 applies to ζ too
+    Ns = [int(v) for v in ok["ns"]]
+    A = [round(float(v) * 1e8, 4) for v in ok["area"]]
+    U = [round(float(v), 6) for v in ok["u"]]
+    sU2 = [round(2 * float(v), 6) for v in ok["sU"]]
+    omit = ["x" if not v else "" for v in ok["incl"]]
+    com = [str(v) for v in ok["id"]]
+    mineral = c["mineral"].lower() if c["mineral"].lower() in ("apatite", "zircon") else "apatite"
+    gcs = ["U-Pb", "Ar-Ar", "K-Ca", "Rb-Sr", "Sm-Nd", "Re-Os", "Lu-Hf", "U-Th-He", "Th-U", "detritals", "other"]
+    session = {
+        "settings": {"geochronometer": "fissiontracks", "plotdevice": "radial", "ierr": 2,
+                     "fissiontracks": {"format": 2, "mineral": mineral}},
+        "data": dict({k: {} for k in gcs}, fissiontracks={
+            "ierr": 2, "age": [31.44, 0.18], "zeta": [round(zeta, 4), round(zeta_err2, 4)], "spotSize": spot,
+            "data": {"Ns": Ns, "A": A, "U1": U, "err[U1]": sU2, "(C)": [], "(omit)": omit, "(comment)": com}}),
+    }
+    lines = ["zeta,err", f"{zeta:.4f},{zeta_err2:.4f}", "spotsize,", f"{spot:g},", "Ns,A,U,Uerr"]
+    lines += [f"{a},{b},{u},{e}" for a, b, u, e, o in zip(Ns, A, U, sU2, omit) if not o]
+    return _j(dict(session=json.dumps(session), csv="\n".join(lines) + "\n", n=len(Ns), n_omit=omit.count("x"),
+                   zeta=zeta, spot=spot))
+
+
 def batch(cfg_json, excl_json):
     """Compute every valid sheet with its own exclusions; returns pooled rows + current sheet restored."""
     cur = STATE["sheet"]
@@ -1102,8 +1138,8 @@ def summary_xlsx(meta_json="{}"):
 
     var = pd.DataFrame({
         "Variable": ["M[238U]", "N₀", "d", "R", "q", "λd", "λf", "____", "ξ", "ζ (IsoplotR: ppm, µm², Ma)"],
-        "Value": [c["M"], c["No"], c["d"], f"{c['R']:.3e}", c["q"], c["ld"], c["lf"], "", f"{S['xi']:.4e}", f"{S['zeta_isoplotr']:.4e}"],
-        "Unit": ["g/mol", "1/mol", "g/cm³", "cm", "—", "1/yr", "1/yr", "", "yr cm² ppm", "Ma µm² ppm"],
+        "Value": [c["M"], c["No"], c["d"], round(c["R"] * 1e4, 4), c["q"], c["ld"], c["lf"], "", f"{S['xi']:.4e}", f"{S['zeta_isoplotr']:.4e}"],
+        "Unit": ["g/mol", "1/mol", "g/cm³", "µm", "—", "1/yr", "1/yr", "", "yr cm² ppm", "Ma µm² ppm"],
         "Comment": ["Molar mass 238U", "Avogadro's number", "Mineral density",
                     "Etchable range of one fission fragment (≈ half the unannealed confined track length)",
                     "Detection (etching/counting) efficiency", "Total 238U decay constant", "238U spontaneous fission decay constant",

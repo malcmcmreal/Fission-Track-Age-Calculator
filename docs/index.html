@@ -6,8 +6,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FT Age Calculator – LA-ICP-MS fission-track ages in the browser</title>
   <meta name="description" content="Calculate LA-ICP-MS fission-track single-grain, pooled and central ages, with radial plots, age distributions and track lengths, using Python and matplotlib in your browser. Your data never leaves your computer.">
-  <link rel="stylesheet" href="style.css?v=4">
-  <link rel="stylesheet" href="ftac.css?v=4">
+  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="ftac.css?v=5">
   <script src="https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.js"></script>
 </head>
 <body>
@@ -120,10 +120,10 @@
                 <button type="button" data-min="Zircon">Zircon</button>
                 <button type="button" data-min="Monazite">Monazite</button>
               </div></div>
-            <div class="row"><label for="R" title="Etchable range of one fission fragment (cm): ≈ half the unannealed confined track length. 7.5e-4 Fish Canyon, 7.17e-4 Durango apatite">R (cm)</label>
-              <input type="number" id="R" data-cfg step="0.0001" value="0.000717"></div>
+            <div class="row"><label for="R" title="Etchable range of one fission fragment, ≈ half the unannealed confined track length. 7.17 µm (Durango) is the Melbourne default; 7.5 µm Fish Canyon">R (µm)</label>
+              <input type="number" id="R" data-cfg step="0.01" value="7.17"></div>
             <div class="row"><label for="Rpreset"></label>
-              <select id="Rpreset"><option value="">preset…</option><option value="0.00075">7.5e-4 (Ap, FCT)</option><option value="0.000717">7.17e-4 (Ap, Durango)</option><option value="0.00054">5.4e-4 (Zircon)</option><option value="0.000539">5.39e-4 (Monazite)</option></select></div>
+              <select id="Rpreset"><option value="">preset…</option><option value="7.5">7.5 µm (Ap, FCT)</option><option value="7.17">7.17 µm (Ap, Durango; lab default)</option><option value="5.4">5.4 µm (Zircon)</option><option value="5.39">5.39 µm (Monazite)</option></select></div>
             <div class="row"><label for="q" title="Detection (etching + counting) efficiency">q (etch eff.)</label><input type="number" id="q" data-cfg step="0.01" value="0.93"></div>
             <div class="row"><label for="d">d (g/cm³)</label><input type="number" id="d" data-cfg step="0.01" value="3.21"></div>
             <div class="row"><label for="M">M ²³⁸U (g/mol)</label><input type="number" id="M" data-cfg step="0.001" value="238.051"></div>
@@ -274,6 +274,15 @@
             </div>
           </details>
           <details class="sec" open>
+            <summary>IsoplotR</summary>
+            <div class="exlist">
+              <button type="button" class="ghost" id="xIsoJson" disabled>IsoplotR session (.json)</button>
+              <span class="hint">Open it with IsoplotR's <b>Open</b> button (online or local GUI): fission tracks, LA-ICP-MS, errors as 2σ, A in µm², ζ = 200·ξ, spot size from the metadata; excluded grains marked <code>(omit)</code>.</span>
+              <button type="button" class="ghost" id="xIsoCsv" disabled>IsoplotR CSV for R (.csv)</button>
+              <span class="hint"><code>read.data(f, method = "fissiontracks", format = 2, ierr = 2)</code>; included grains only.</span>
+            </div>
+          </details>
+          <details class="sec" open>
             <summary>All samples</summary>
             <p class="hint">One row per sheet (as <code>pooled_age_summary.csv</code>). Each sheet uses the grains you selected for it, or leaves out “Bad? = Yes” grains if you haven't opened it.</p>
             <button type="button" class="ghost" id="xBatch" disabled>All samples in this workbook (.csv)</button>
@@ -339,11 +348,29 @@
       </details>
     </section>
   </main>
+  <div class="isofab" id="isoFab" hidden>
+    <button type="button" id="isoBtn" title="Open this sample in IsoplotR (LA-ICP-MS fission tracks), with errors, area and ζ converted">Open in IsoplotR ↗</button>
+  </div>
+  <div class="isopanel" id="isoPanel" hidden role="dialog" aria-labelledby="isoTitle">
+    <div class="isohead"><strong id="isoTitle">Sent to IsoplotR</strong><button type="button" class="ghost small" id="isoClose" aria-label="Close">✕</button></div>
+    <ol>
+      <li>IsoplotR opened in a new tab and <b id="isoFile">the session file</b> was downloaded.</li>
+      <li>In IsoplotR, click <b>Open</b> (bottom of the page) and choose that file.</li>
+      <li>Click <b>PLOT</b>. You get a radial plot with the central age; switch the plot type there for ages, KDE etc.</li>
+    </ol>
+    <div class="xi" id="isoInfo"></div>
+    <p class="hint">Browsers don't let one site fill in another site's page, so IsoplotR's own session file is the link. Excluded grains are marked in IsoplotR's <code>(omit)</code> column.</p>
+    <div class="actions">
+      <button type="button" class="ghost small" id="isoAgain">Download the file again</button>
+      <button type="button" class="ghost small" id="isoTab">Open IsoplotR again</button>
+      <button type="button" class="ghost small" id="isoCsv">CSV for R (read.data)</button>
+    </div>
+  </div>
   <footer>
     FT Age Calculator · M. McMillan, Melbourne Thermochronology, University of Melbourne ·
     <a href="https://github.com/malcmcmreal/Fission-Track-Age-Calculator">source on GitHub</a> ·
     runs on <a href="https://pyodide.org">Pyodide</a>, styled after <a href="https://malcmcmreal.github.io/sciplot/">SciPlot</a>
   </footer>
-  <script src="app.js?v=4"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 // FT Age Calculator front end. The maths and figures live in ftcalc.py (run by Pyodide);
 // this file handles the controls, file loading, the results/table and the clickable figure.
 
-const PY_VERSION = 4;              // bump with ?v= in index.html when ftcalc.py changes
+const PY_VERSION = 5;              // bump with ?v= in index.html when ftcalc.py changes
 const LS_KEY = 'ftac-settings-v1';
 const LS_META = 'ftac-meta-defaults';
 const $ = (id) => document.getElementById(id);
@@ -22,8 +22,8 @@ const VARS = [['eU', '[eU] (ppm)'], ['U', '[U] (ppm)'], ['Th', '[Th] (ppm)'], ['
 const CMAPS = ['coolwarm', 'PiYG', 'RdYlBu_r', 'Spectral_r', 'viridis', 'plasma', 'magma', 'cividis', 'turbo', 'Greys'];
 const META_KEYS = ['Sample', 'IGSN', 'Analyst', 'Collector', 'Rock', 'Country', 'Region', 'Lat', 'Long', 'Elevation',
   'Primary Std.', 'Sec. Std.', 'Mean Sec. Std.', 'Sec. Std. Error', 'Spot Size', 'Lab', 'Etchant', 'Etch Time', 'Etch Temp', 'Date', 'Software'];
-const MINERALS = { Apatite: { R: 7.17e-4, q: 0.93, d: 3.21 }, Zircon: { R: 5.4e-4, q: 0.93, d: 4.7 }, Monazite: { R: 5.39e-4, q: 0.93, d: 5.15 } };
-const CONST_DEF = { R: 0.000717, q: 0.93, d: 3.21, M: 238.051, ld: '1.55125e-10', lf: '8.52e-17', No: '6.0221409e23' };
+const MINERALS = { Apatite: { R: 7.17, q: 0.93, d: 3.21 }, Zircon: { R: 5.4, q: 0.93, d: 4.7 }, Monazite: { R: 5.39, q: 0.93, d: 5.15 } };   // R in µm
+const CONST_DEF = { R: 7.17, q: 0.93, d: 3.21, M: 238.051, ld: '1.55125e-10', lf: '8.52e-17', No: '6.0221409e23' };
 const KIND_HINT = {
   summary: 'The four-panel figure from the original notebook: single-grain ages coloured by a variable, with that variable alongside.',
   radial: 'Galbraith radial plot: precision (t/σ) against standardised estimate; read ages off the arc. The band is ±2 about the central age.',
@@ -77,6 +77,7 @@ function getCfg() {
   cfgEls().forEach((el) => { c[el.id] = val(el); });
   ['ld', 'lf', 'No'].forEach((k) => { c[k] = numOr(c[k], +CONST_DEF[k]); });
   ['R', 'q', 'd', 'M'].forEach((k) => { c[k] = numOr(c[k], +CONST_DEF[k]); });
+  c.R = c.R * 1e-4;                       // UI is µm, ftcalc.py works in cm
   c.decimals = +c.decimals;
   c.xi_err = +c.xi_err || 0;
   c.mineral = document.querySelector('#mineralSeg .on')?.dataset.min || 'Apatite';
@@ -111,6 +112,7 @@ function loadSettings() {
   if (!s) return;
   Object.entries(s.cfg || {}).forEach(([k, v]) => { const el = $(k); if (el) setVal(el, v); });
   Object.entries(s.plot || {}).forEach(([k, v]) => { const el = $(k); if (el) setVal(el, v); });
+  if (+$('R').value > 0 && +$('R').value < 0.05) $('R').value = +(+$('R').value * 1e4).toFixed(4);  // old cm setting → µm
   if (s.mineral) setMineralBtn(s.mineral);
   if (s.kind) setKind(s.kind, false);
   if (s.tab) setTab(s.tab);
@@ -188,7 +190,7 @@ function openBook() {
     if (!ok.length) { $('loadWarn').textContent = 'No sheet with a “Grain/Mica ID” header row was found.'; return; }
     $('sheet').value = ok[0].name;
     selectSheet(ok[0].name);
-    ['xSummary', 'xAges', 'xLengths', 'xPooled', 'xBatch'].forEach((id) => { $(id).disabled = false; });
+    ['xSummary', 'xAges', 'xLengths', 'xPooled', 'xBatch', 'xIsoJson', 'xIsoCsv'].forEach((id) => { $(id).disabled = false; });
     document.querySelectorAll('[data-exp]').forEach((b) => { b.disabled = false; });
     if (curTab() === 'data') setTab('grains');
   } catch (e) { showError(e); }
@@ -347,6 +349,7 @@ const f = (v, d = 1) => (v === null || v === undefined || !Number.isFinite(+v) ?
 function showResults() {
   const S = res.summary, d = +$('decimals').value, c = getCfg();
   $('results').hidden = false;
+  $('isoFab').hidden = !S.n;
   if (!S.n) { $('tiles').innerHTML = '<div class="tile"><div class="k">No grains</div><div class="v">–</div></div>'; return; }
   const legacy = c.ca_method === 'legacy';
   const tiles = [
@@ -516,6 +519,34 @@ $('xBatch').addEventListener('click', () => busy(() => {
   if (r.errors.length) showError('Skipped: ' + r.errors.join('; '));
   res = call('compute', JSON.stringify(getCfg()));   // batch leaves the current sheet re-selected
 }));
+
+// ------------------------------------------------------------------ IsoplotR hand-off
+const ISOPLOTR_URL = 'https://isoplotr.es.ucl.ac.uk/';
+let iso = null;
+function isoDownload() { download(`${fileBase()}_IsoplotR.json`, iso.session, 'application/json', false); }
+$('isoBtn').addEventListener('click', () => {
+  if (!res?.summary.n) return;
+  const tab = window.open(ISOPLOTR_URL, '_blank');      // open first so the pop-up blocker allows it
+  try {
+    iso = JSON.parse(F.isoplotr_session(metaJSON()));
+    isoDownload();
+    $('isoFile').textContent = `${fileBase()}_IsoplotR.json`;
+    $('isoInfo').innerHTML = `Fission tracks · LA-ICP-MS (format 2) · errors 2σ<br>ζ = ${iso.zeta.toFixed(1)} (= 200·ξ; Ma, µm², ppm)<br>` +
+      `spot ${iso.spot} µm · ${iso.n} grains${iso.n_omit ? `, ${iso.n_omit} marked (omit)` : ''} · area cm² → µm²`;
+    $('isoPanel').hidden = false;
+    if (!tab) $('isoInfo').innerHTML += '<br><span class="err">Pop-up blocked: use “Open IsoplotR again”.</span>';
+  } catch (e) { showError(e); }
+});
+$('isoAgain').addEventListener('click', () => iso && isoDownload());
+$('isoTab').addEventListener('click', () => window.open(ISOPLOTR_URL, '_blank'));
+$('isoCsv').addEventListener('click', () => iso && download(`${fileBase()}_IsoplotR.csv`, iso.csv, 'text/csv', false));
+$('xIsoJson').addEventListener('click', () => busy(() => { iso = JSON.parse(F.isoplotr_session(metaJSON())); isoDownload(); }));
+$('xIsoCsv').addEventListener('click', () => busy(() => { iso = JSON.parse(F.isoplotr_session(metaJSON())); download(`${fileBase()}_IsoplotR.csv`, iso.csv, 'text/csv', false); }));
+$('isoClose').addEventListener('click', () => { $('isoPanel').hidden = true; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('isoPanel').hidden = true; });
+document.addEventListener('click', (e) => {
+  if (!$('isoPanel').hidden && !e.target.closest('#isoPanel') && !e.target.closest('#isoFab')) $('isoPanel').hidden = true;
+});
 
 // ------------------------------------------------------------------ start
 fillSelects();
