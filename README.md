@@ -54,7 +54,7 @@ The web app (in [`docs/`](docs/)) is a browser version of the Simple GUI noteboo
      - *FTBinnedLengthData*: 1 µm bins of the unprojected lengths.
      - *Datapoint Props* is left empty.
 
-     Every number is rounded to the precision in EarthBank's field table (FTDataPoint_Tables): except that ages and the MTL SD are given to 2 decimal places: for example ages 0.01 Ma, Dpar 0.01 µm, rmr0 1e-5, area 1e-9 cm², dispersion 0.01. Any value with more digits than the field length allows is reported after export. For ρs (8, 6) that is every real density, so the table probably intends something else there.
+     Every number is rounded to the precision in EarthBank's field table (FTDataPoint_Tables), except ages and the MTL SD, which are given to 2 decimal places. For example: ages 0.01 Ma, Dpar 0.01 µm, rmr0 1e-5, area 1e-9 cm², dispersion 0.01. Any value with more digits than the field length allows is reported after export. For ρs (8, 6) that is every real density, so the table probably intends something else there.
 
      Lab, analyst, date and etch conditions come from each sheet's metadata. Lab defaults to Melbourne Thermochronology (the template's "Thermochronolgy" spelling is corrected on reading) and can be edited per sheet. Instrument, ORCID, funding, DOI, batch, mount, counting method and software, and the default track type are set in the export tab. Lab and instrument must match EarthBank's registered names.
 8. **IsoplotR export** (Export tab): the current sample as an IsoplotR session file (`.json`). In IsoplotR (online or local GUI), click **Open**, choose the file, then **PLOT**. Everything is converted:
