@@ -864,7 +864,7 @@ def compute(cfg_json):
 
 # --------------------------------------------------------------------------- plotting
 VARS = {
-    "eU": ("eU", "eU_se", "[eU] (ppm)"),       # eU = U + 0.238·Th + 0.0012·Sm "U": ("u", "sU", "[U] (ppm)"),
+    "eU": ("eU", "eU_se", "[eU] (ppm)"), "U": ("u", "sU", "[U] (ppm)"),       # eU = U + 0.238·Th + 0.0012·Sm
     "Th": ("th", "sTh", "[Th] (ppm)"), "Dpar": ("dpar", "dpar_sd", "Dpar (µm)"),
     "eCl": ("eCl", None, "eCl (apfu)"), "Cl": ("cl", None, "Cl (wt%)"),
     "rmr0": ("rmr0", None, "rmr0"), "rmr0D": ("rmr0D", None, "rmr0 from Dpar"),
